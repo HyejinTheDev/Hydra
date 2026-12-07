@@ -137,6 +137,20 @@ def channel_comment_off() -> list:
     return _json_setting("channel_comment_off", [])
 
 
+def post_off() -> set:
+    """id các tài khoản đang TẮT cho phép đăng: worker không đăng bài mới của tài khoản đó (bài vẫn nằm chờ)."""
+    return {int(x) for x in _json_setting("post_off", []) if str(x).isdigit()}
+
+
+def set_post_off(ids: set):
+    set_setting("post_off", json.dumps(sorted(ids)))
+
+
+def group_sections() -> dict:
+    """{kênh: mục} người dùng tự xếp ở Danh sách tài khoản (sins / the24 / other); kênh không có ở đây = tự xếp theo tên."""
+    return _json_setting("group_sections", {})
+
+
 def channel_comment_enabled(acc) -> bool:
     return chan_key(acc) not in channel_comment_off()
 

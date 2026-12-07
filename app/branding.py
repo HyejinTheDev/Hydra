@@ -34,12 +34,15 @@ def group_renamed(old_names: set, new: str):
 
 
 def start(group: str, name: str, avatar: str, platforms: list[str], fb_password: str = "",
-          rename=None, sync: bool = False) -> dict:
+          rename=None, sync: bool = False, tiktok_id: str = "") -> dict:
     """fb_password: chỉ giữ trong bộ nhớ cho lần chạy này (Facebook đòi xác nhận khi đổi tên Trang), không ghi ra đâu.
     rename(old, new): nếu có -> đổi xong thì đổi luôn tên kênh trong tool (làm trên server, không phụ thuộc trình duyệt).
     sync=True: không đổi gì, chỉ đọc TÊN THẬT trên từng nền tảng rồi ghi vào tool."""
     gkey = profile_key({"id": 0, "browser_group": group})
     accs = {a["platform"]: a for a in db.rows("SELECT * FROM accounts WHERE browser_group<>''") if profile_key(a) == gkey}
+    if not accs:   # trang web đang hiện tên kênh cũ (kênh vừa được đổi tên ở chỗ khác)
+        raise UploadError(f'Không tìm thấy kênh "{group}" trong tool — có thể kênh vừa được đổi tên. '
+                          "Danh sách đã được tải lại, hãy bấm lại nút ở kênh với tên mới.")
     todo = [p for p in ORDER if (sync or p in platforms) and p in accs]
     if not todo:
         raise UploadError("Kênh không có tài khoản TikTok / Facebook / YouTube nào được chọn")
@@ -47,10 +50,10 @@ def start(group: str, name: str, avatar: str, platforms: list[str], fb_password:
         cur = _status.get(gkey)
         if cur and cur["state"] == "running":
             raise UploadError("Kênh này đang đổi tên / ảnh, hãy chờ xong")
-        st = _status[gkey] = {"group": group, "name": name, "avatar": bool(avatar), "state": "running",
+        st = _status[gkey] = {"group": group, "name": name, "avatar": bool(avatar), "tiktok_id": tiktok_id, "state": "running",
                               "mode": "sync" if sync else "brand", "started": db.now(), "finished": None,
                               "steps": {p: {"state": "waiting", "msg": "Đang chờ…"} for p in todo}}
-    threading.Thread(target=_run, args=(st, [accs[p] for p in todo], name, avatar, fb_password, rename, sync),
+    threading.Thread(target=_run, args=(st, [accs[p] for p in todo], name, avatar, fb_password, rename, sync, tiktok_id),
                      daemon=True).start()
     return st
 
@@ -70,7 +73,7 @@ def _sync_one(page, acc, step):
     step.update(state="done", msg=f"Tên thật: {real}" + (f" (trong tool trước là {old})" if old != real else " — khớp"))
 
 
-def _run(st, accs, name, avatar, fb_password="", rename=None, sync=False):
+def _run(st, accs, name, avatar, fb_password="", rename=None, sync=False, tiktok_id=""):
     headless = db.get_setting("headless", "0") == "1"
     for acc in accs:
         p = acc["platform"]
@@ -100,6 +103,8 @@ def _run(st, accs, name, avatar, fb_password="", rename=None, sync=False):
                         if p == "facebook":
                             done = FUNCS[p](page, name, avatar, (acc.get("target_name") or "").strip(),
                                             notify=lambda m, s=step: s.update(msg=m, state="input"), password=fb_password)
+                        elif p == "tiktok":
+                            done = FUNCS[p](page, name, avatar, tiktok_id=tiktok_id)
                         else:
                             done = FUNCS[p](page, name, avatar)
                         step.update(state="done", msg="Đã đổi: " + ", ".join(done))

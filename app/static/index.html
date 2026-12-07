@@ -210,6 +210,11 @@
   .stk-pf { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
   .stk-pf i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); display: inline-block; }
   .stk-pf.short { border-color: color-mix(in srgb, var(--err) 60%, var(--line)); color: var(--err); font-weight: 600; }
+  .stk-pf { cursor: pointer; }
+  .stk-pf.off { opacity: .45; text-decoration: line-through; border-style: dashed; color: var(--muted); }
+  .stk-card.postoff { opacity: .6; border-left-color: var(--muted); background: var(--card); }
+  .stk-card.postoff .stk-bar i { background: var(--muted); }
+  .stk-ctl { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .stk-acts { display: flex; gap: 6px; margin-top: auto; padding-top: 2px; }
   .stk-acts .btn { flex: 1; justify-content: center; }
   .pick-stk { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
@@ -1173,7 +1178,9 @@ const GREEK = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "the
 const plainName = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
 // Xét chữ ĐẦU của tên: "Alpha", "alpha01", "Alpha Phẫn Nộ", "Gamma Tri Ân" -> chữ Hy Lạp tương ứng
 const greekIdx = (name) => GREEK.indexOf((plainName(name).trim().match(/^[a-z]+/) || [""])[0]);
+let GROUP_SEC = {};   // kênh người dùng tự chuyển sang mục khác: {tên kênh: "sins" | "the24" | "other"}
 function accSection(name) {
+  if (GROUP_SEC[name]) return GROUP_SEC[name];              // đã tự chuyển bằng nút "Chuyển nhóm"
   if (plainName(name).startsWith("cheems")) return "sins";   // Thất đại tội: các kênh Cheems
   if (greekIdx(name) >= 0) return "the24";                   // The 24: tên chữ cái Hy Lạp (Alpha, Beta, Gamma…)
   return "other";
@@ -1188,6 +1195,7 @@ let ACC_TABS = [], ACC_TAB = localStorage.getItem("accTab") || "gemini";   // ta
 async function loadAccounts() {
   await ensureChanCmt();
   const accs = ACCS = await api("/api/accounts");
+  try { GROUP_SEC = await api("/api/groups/sections"); } catch (e) {}
   const checked = new Set([...document.querySelectorAll("#accpick input.acc:checked")].map(x => +x.value));
   // Gom tài khoản theo nhóm Chrome; trong nhóm sắp theo thứ tự nền tảng cố định
   const order = Object.keys(PLATFORMS);
@@ -1268,6 +1276,7 @@ async function loadAccounts() {
       <span style="white-space:nowrap"><button class="btn sm" data-g="${esc(g.name)}" onclick="brandDlg(this.dataset.g)" title="Đổi tên + ảnh đại diện ngay trên TikTok / Facebook / YouTube">🎨 Tên & avatar</button>
       <button class="btn sm" data-g="${esc(g.name)}" onclick="syncNames(this.dataset.g)" title="Mở Chrome của kênh, đọc tên thật trên TikTok / Trang Facebook / YouTube rồi cập nhật vào tool">🔄 Lấy tên thật</button>
       <button class="btn sm" data-g="${esc(g.name)}" onclick="renameGroup(this.dataset.g)" title="Chỉ đổi tên kênh trong tool">✎ Đổi tên kênh</button>
+      <button class="btn sm" data-g="${esc(g.name)}" onclick="moveGroupDlg(this.dataset.g)" title="Chuyển kênh sang mục khác: Thất đại tội / The 24 / Kênh khác">📂 Chuyển nhóm</button>
       <button class="btn sm primary" onclick="login(${g.list[0].id})">Mở Chrome (${g.list.length} tab)</button></span></div>
       <div class="brand-st" data-brand="${esc(g.name)}">${brandHtml(g.name)}</div></td></tr>`
     + g.list.map(accRow).join("");
@@ -1327,6 +1336,37 @@ async function renameGroup(old) {
     toast(`Đã đổi tên kênh thành "${t.trim()}"`);
   } catch (e) { toast(e.message); }
 }
+// Kênh trên trang đã bị đổi tên ở chỗ khác (trang chưa tải lại) -> tải lại danh sách tài khoản + kho video
+async function reloadIfStale(group) {
+  let accs;
+  try { accs = await api("/api/accounts"); } catch { return false; }
+  if (accs.some(a => a.browser_group === group)) return false;
+  await loadAccounts(); loadStock();
+  return true;
+}
+
+// ---- Chuyển kênh sang mục khác ở Danh sách tài khoản (chỉ đổi cách xếp trong tool, không đụng tới nền tảng)
+function moveGroupDlg(group) {
+  const cur = accSection(group), manual = !!GROUP_SEC[group];
+  const opt = (s) => `<button class="btn ${s.key === cur ? "primary" : ""}" data-g="${esc(group)}" data-s="${s.key}"
+      onclick="moveGroup(this.dataset.g, this.dataset.s)">${s.icon} ${esc(s.title)}${s.key === cur ? " (đang ở đây)" : ""}</button>`;
+  openDlg(`<h3 style="margin-top:0">📂 Chuyển nhóm — kênh <b>${esc(group)}</b></h3>
+    <p class="muted" style="margin-top:0">Chọn mục để xếp kênh này vào. Chỉ đổi chỗ hiển thị trong tool, không thay đổi gì trên nền tảng.</p>
+    <div class="quick">${ACC_SECTIONS.map(opt).join("")}</div>
+    <div class="quick" style="margin-top:14px">${manual ? `<button class="btn" data-g="${esc(group)}" onclick="moveGroup(this.dataset.g, '')"
+        title="Bỏ chọn tay, xếp lại theo tên kênh như mặc định">↺ Tự xếp theo tên</button>` : ""}
+      <button class="btn" onclick="$('#dlg').close()">Đóng</button></div>`);
+}
+async function moveGroup(group, section) {
+  try {
+    await api("/api/groups/section", json("PUT", {group, section}));
+    $("#dlg").close();
+    await loadAccounts();
+    const s = ACC_SECTIONS.find(x => x.key === accSection(group));
+    toast(`Đã chuyển kênh "${group}" sang mục ${s ? s.title : ""}`);
+  } catch (e) { toast(e.message); }
+}
+
 // ---- Đổi tên + ảnh đại diện của kênh NGAY TRÊN NỀN TẢNG (TikTok / Trang Facebook / YouTube)
 const BRAND_PFS = ["tiktok", "facebook", "youtube"];
 let BRAND = {}, GROUP_PFS = {}, brandTimer = null, BRAND_RUNNING = new Set();
@@ -1336,7 +1376,7 @@ function brandHtml(group) {
   const icon = {waiting: "⏳", running: "🔄", done: "✅", failed: "❌", input: "🔑"};
   const run = s.state === "running";
   const head = s.mode === "sync" ? `🔄 ${run ? "Đang lấy" : "Lần lấy gần nhất"} tên thật trên nền tảng:`
-    : `🎨 ${run ? "Đang đổi" : "Lần đổi gần nhất"}${s.name ? ` tên "<b>${esc(s.name)}</b>"` : ""}${s.avatar ? " + ảnh đại diện" : ""}:`;
+    : `🎨 ${run ? "Đang đổi" : "Lần đổi gần nhất"}${s.name ? ` tên "<b>${esc(s.name)}</b>"` : ""}${s.avatar ? " + ảnh đại diện" : ""}${s.tiktok_id ? ` + TikTok ID <b>@${esc(s.tiktok_id)}</b>` : ""}:`;
   let tail = "";
   if (s.renamed) tail += `<div style="font-size:12.5px">✅ Đã đổi luôn tên kênh trong tool: ${esc(s.renamed.from)} → <b>${esc(s.renamed.to)}</b></div>`;
   if (s.rename_err) tail += `<div style="font-size:12.5px">❌ Chưa đổi được tên kênh trong tool: ${esc(s.rename_err)}</div>`;
@@ -1372,7 +1412,7 @@ async function syncNames(group) {
 Tool sẽ mở Chrome của kênh, đọc tên đang hiện trên TikTok / Trang Facebook / YouTube `
                + `rồi ghi vào tool (không thay đổi gì trên nền tảng). Cửa sổ Chrome của kênh phải đang đóng.`)) return;
   try { await api("/api/groups/sync-names", json("POST", {group})); toast("Đang lấy tên thật… theo dõi ngay dưới tên kênh"); loadBrand(); }
-  catch (e) { toast(e.message); }
+  catch (e) { toast(e.message); reloadIfStale(group); }
 }
 async function renameGroupTo(old, to) {
   if (!confirm(`Đổi tên kênh trong tool "${old}" thành "${to}"?
@@ -1395,6 +1435,8 @@ function brandDlg(group) {
     <div style="display:flex;gap:12px;align-items:center"><input type="file" id="brAvatar" accept="image/png,image/jpeg,image/webp"
       onchange="const f=this.files[0]; $('#brPrev').hidden=!f; if (f) $('#brPrev').src=URL.createObjectURL(f)">
       <img id="brPrev" hidden style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line)"></div>
+    ${pfs.includes("tiktok") ? `<label style="margin-top:10px">TikTok ID mới <span class="muted">(@… — để trống = giữ ID cũ · TikTok chỉ cho đổi 30 ngày/lần)</span></label>
+      <input type="text" id="brTtId" placeholder="vd: cheems_ngao_man" autocomplete="off">` : ""}
     <label style="margin-top:10px">Đổi trên</label>
     <div class="quick">${pfs.map(p => `<label class="acc-pick" style="padding:4px 10px"><input type="checkbox" class="brPf" value="${p}" checked> ${esc(PLATFORMS[p] || p)}</label>`).join("")}</div>
     ${pfs.includes("facebook") ? `<label style="margin-top:10px">Mật khẩu Facebook <span class="muted">(Facebook đòi khi đổi tên Trang · chỉ dùng lần này, không lưu)</span></label>
@@ -1414,10 +1456,14 @@ async function brandStart(group) {
   const name = $("#brName").value.trim(), file = $("#brAvatar").files[0];
   const pfs = [...document.querySelectorAll(".brPf:checked")].map(x => x.value);
   if (!pfs.length) return toast("Chưa chọn nền tảng nào");
-  if (!file && (!name || name === group) && !confirm(`Không chọn ảnh mới, và tên "${name || group}" giữ nguyên.\nVẫn chạy để đặt tên này trên các nền tảng?`)) return;
+  const ttId = pfs.includes("tiktok") && $("#brTtId") ? $("#brTtId").value.trim().replace(/^@/, "") : "";
+  if (ttId && !/^[A-Za-z0-9_.]{2,24}$/.test(ttId)) return toast("TikTok ID chỉ gồm chữ không dấu, số, dấu _ và dấu . (2–24 ký tự)");
+  if (ttId && !confirm(`Đổi TikTok ID thành @${ttId}?\n\nLink hồ sơ TikTok sẽ đổi theo, và 30 ngày sau mới đổi lại được.`)) return;
+  if (!file && !ttId && (!name || name === group) && !confirm(`Không chọn ảnh mới, và tên "${name || group}" giữ nguyên.\nVẫn chạy để đặt tên này trên các nền tảng?`)) return;
   if (name && !confirm(`Đổi tên thật trên ${pfs.map(p => PLATFORMS[p] || p).join(", ")} thành "${name}"?\n\nTikTok 7 ngày, Facebook 60 ngày mới đổi lại được.`)) return;
   const fd = new FormData();
   fd.append("group", group); fd.append("name", name); fd.append("platforms", pfs.join(","));
+  if (ttId) fd.append("tiktok_id", ttId);
   if ($("#brFbPw") && pfs.includes("facebook")) fd.append("fb_password", $("#brFbPw").value);
   if (file) fd.append("avatar", file);
   fd.append("rename_tool", $("#brTool").checked ? "1" : "0");   // server tự đổi tên kênh trong tool khi xong
@@ -1425,7 +1471,7 @@ async function brandStart(group) {
     await api("/api/groups/brand", {method: "POST", body: fd});
     localStorage.removeItem("brandRename");   // cách cũ (trình duyệt tự đổi) — bỏ
     $("#dlg").close(); toast("Đang đổi tên / ảnh… theo dõi tiến trình ngay dưới tên kênh"); loadBrand();
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); if (await reloadIfStale(group)) $("#dlg").close(); }
 }
 let GEM_ACCS = [];   // tài khoản Gemini đang hiện ở tab Tài khoản
 async function renameAccount(id) {
@@ -1760,13 +1806,18 @@ function renderStock() {
       : `<span><b>0 video chờ lên</b>${c.last_posted_at ? ` · hết từ ${fmtShort(c.last_posted_at)}` : " · chưa đăng bài nào"}</span>`;
     const pfs = c.platforms.map(p => {
       const short = p.failed > 0 || (c.platforms.length > 1 && p.upcoming < maxPf);
-      return `<span class="stk-pf ${short ? "short" : ""}" title="${esc(PLATFORMS[p.platform])} · ${esc(p.name)}${p.last_at ? " · đến " + fmtShort(p.last_at) : ""}">
-        <i style="--c:${PF_COLORS[p.platform] || "#888"}"></i>${esc(PLATFORMS[p.platform])}: <b>${p.upcoming}</b>${p.failed ? ` · ${p.failed} lỗi` : ""}</span>`;
+      return `<span class="stk-pf ${short && !p.off ? "short" : ""} ${p.off ? "off" : ""}" data-pfoff="${p.id}" data-on="${p.off ? 0 : 1}"
+        title="${esc(PLATFORMS[p.platform])} · ${esc(p.name)}${p.last_at ? " · đến " + fmtShort(p.last_at) : ""}\n${p.off ? "⏸ Đang TẮT đăng — bấm để bật lại" : "Bấm để tắt đăng riêng nền tảng này"}">
+        <i style="--c:${PF_COLORS[p.platform] || "#888"}"></i>${p.off ? "⏸ " : ""}${esc(PLATFORMS[p.platform])}: <b>${p.upcoming}</b>${p.failed ? ` · ${p.failed} lỗi` : ""}</span>`;
     }).join("");
     const onCal = calAcc === c.name;
-    return `<div class="stk-card ${c.level} ${onCal ? "active" : ""}">
+    const nOff = c.platforms.filter(p => p.off).length, allOff = nOff && nOff === c.platforms.length;
+    return `<div class="stk-card ${c.level} ${onCal ? "active" : ""} ${allOff ? "postoff" : ""}">
       <div class="stk-head"><span class="stk-name" title="${esc(c.name)}">${esc(c.name)}</span>
         <span class="stk-pill ${c.level}">${stkBadgeText(c)}</span></div>
+      <div class="stk-ctl"><label class="switch" title="Tắt = tool không đăng bài nào của kênh này (bài vẫn nằm chờ, bật lại là đăng tiếp)">
+          <input type="checkbox" data-chanoff="${esc(c.key)}" ${nOff ? "" : "checked"}><span class="sw"></span>
+          ${allOff ? "⏸ Đang tắt đăng" : nOff ? `Cho phép đăng <span class="muted">(tắt ${nOff} nền tảng)</span>` : "Cho phép đăng"}</label></div>
       <div class="stk-main">${mainTxt}${c.posted_videos ? `<span class="muted" style="font-size:12px">đã lên ${c.posted_videos}</span>` : ""}</div>
       <div class="stk-bar"><i style="width:${pct}%"></i></div>
       <div class="stk-pfs">${pfs}</div>
@@ -1778,6 +1829,22 @@ function renderStock() {
   }).join("");
   grid.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => setCalAcc(calAcc === b.dataset.cal ? "" : b.dataset.cal));
   grid.querySelectorAll("[data-feed]").forEach(b => b.onclick = () => feedChannel(b.dataset.feed));
+  grid.querySelectorAll("[data-chanoff]").forEach(x => x.onchange = () => {
+    const c = STOCK.find(s => s.key === x.dataset.chanoff);
+    if (c) setPostOff(c.platforms.map(p => p.id), !x.checked, `kênh "${c.name}"`);
+  });
+  grid.querySelectorAll("[data-pfoff]").forEach(x => x.onclick = () => {
+    const p = STOCK.flatMap(s => s.platforms.map(q => ({...q, chan: s.name}))).find(q => q.id === +x.dataset.pfoff);
+    if (p) setPostOff([p.id], x.dataset.on === "1", `${PLATFORMS[p.platform] || p.platform} của kênh "${p.chan}"`);
+  });
+}
+// Bật / tắt cho phép đăng: tắt thì worker để bài của kênh / nền tảng đó nằm chờ, bật lại là đăng tiếp
+async function setPostOff(ids, off, label) {
+  try {
+    await api("/api/post_off", json("PUT", {ids, off}));
+    toast(off ? `⏸ Đã TẮT đăng ${label} — bài vẫn nằm chờ, bật lại là đăng tiếp` : `▶ Đã BẬT lại đăng ${label}`);
+  } catch (e) { toast(e.message); }
+  loadStock();
 }
 async function feedChannel(key) {
   const c = STOCK.find(x => x.key === key);

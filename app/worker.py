@@ -266,6 +266,9 @@ def _loop():
             due, comments = _due_jobs(), _due_comments()
             if db.get_setting("paused", "0") == "1":   # Tạm dừng -> chỉ chạy bài người dùng bấm "Chạy"
                 due, comments = [j for j in due if j.get("run_now")], []
+            off = db.post_off()   # kênh / nền tảng đang tắt "cho phép đăng" -> bài nằm chờ (trừ bài bấm "Chạy" tay)
+            if off:
+                due = [j for j in due if j["account_id"] not in off or j.get("run_now")]
             for fn, items, sign in ((run_job, due, 1), (run_comment, comments, -1)):
                 for item in items:
                     if len(busy) >= limit:

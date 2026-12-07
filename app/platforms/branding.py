@@ -58,8 +58,15 @@ def tiktok_name(page) -> str:
     raise UploadError(f"TikTok: không đọc được tên kênh (tiêu đề trang: {page.title()})")
 
 
-def tiktok(page, name: str, avatar: str) -> list[str]:
+TIKTOK_ID_RX = re.compile(r"^[A-Za-z0-9_.]{2,24}$")
+
+
+def tiktok(page, name: str, avatar: str, tiktok_id: str = "") -> list[str]:
+    """tiktok_id: TikTok ID (@username) mới — để trống = giữ nguyên. TikTok chỉ cho đổi ID 30 ngày một lần."""
     avatar = small_avatar(avatar)
+    tiktok_id = tiktok_id.strip().lstrip("@")
+    if tiktok_id and not TIKTOK_ID_RX.match(tiktok_id):
+        raise UploadError("TikTok ID chỉ gồm chữ cái không dấu, chữ số, dấu gạch dưới và dấu chấm (2–24 ký tự)")
     username = _tiktok_username(page)
     page.goto(f"https://www.tiktok.com/@{username}?lang=vi-VN", wait_until="domcontentloaded")
     page.locator('[data-e2e="edit-profile-entrance"]').click(timeout=30_000)
@@ -79,6 +86,17 @@ def tiktok(page, name: str, avatar: str) -> list[str]:
                 raise UploadError("TikTok chỉ cho đổi tên 7 ngày một lần — hiện chưa đổi được tên")
             box.fill(name)
             done.append(f"tên → {name}")
+    if tiktok_id and tiktok_id.lower() != username.lower():
+        idbox = popup.locator('[data-e2e="edit-profile-username-input"] input').first
+        if not idbox.is_enabled():
+            raise UploadError("TikTok chỉ cho đổi TikTok ID 30 ngày một lần — hiện chưa đổi được ID")
+        idbox.fill(tiktok_id)
+        page.wait_for_timeout(3000)   # TikTok kiểm tra ID còn trống không
+        tip = popup.locator('[data-e2e="edit-profile-username-tip"]')
+        tip_txt = tip.first.inner_text().strip() if tip.count() else ""
+        if re.search(r"không khả dụng|đã được sử dụng|not available|already|taken|không hợp lệ|invalid", tip_txt, re.I):
+            raise UploadError(f"TikTok không nhận ID @{tiktok_id}: {tip_txt}")
+        done.append(f"ID → @{tiktok_id}")
     if not done:
         return ["không có gì thay đổi"]
     save = popup.locator('[data-e2e="edit-profile-save"]')
@@ -91,6 +109,12 @@ def tiktok(page, name: str, avatar: str) -> list[str]:
     except Exception:
         tip = popup.inner_text()[:300] if popup.count() else ""
         raise UploadError(f"TikTok chưa lưu được hồ sơ. {tip}".strip())
+    if tiktok_id and tiktok_id.lower() != username.lower():
+        page.wait_for_timeout(3000)
+        now_id = _tiktok_username(page)
+        if now_id.lower() != tiktok_id.lower():
+            raise UploadError(f"TikTok: đã bấm Lưu nhưng ID vẫn là @{now_id}")
+        username = now_id   # hồ sơ giờ nằm ở link mới
     if name:   # kiểm tra lại: tiêu đề trang hồ sơ là "Tên (@username) | TikTok"; TikTok hay trả trang cũ một lúc -> thử vài lần
         for i in range(4):
             page.wait_for_timeout(5000)
@@ -110,6 +134,33 @@ def tiktok(page, name: str, avatar: str) -> list[str]:
 FB_PENDING = re.compile(r"already made a request|đã tạo yêu cầu|đã gửi yêu cầu|đã có yêu cầu", re.I)
 FB_PIC_ACTIONS = ('div[role=button][aria-label="Profile picture actions"], '
                   'div[role=button][aria-label*="ảnh đại diện" i]')
+
+
+FB_NAME_BOX = "input[type=text]:not([role=combobox])"
+
+
+def _fb_name_box(page):
+    """Ô sửa tên Trang. Facebook mới: settings/?tab=profile mở thẳng mục Name (ô nhập có sẵn);
+    cách cũ: tab additional_profile_info_category rồi bấm chữ "Name" (nay bị chuyển sang trang tìm kiếm)."""
+    box = page.locator(FB_NAME_BOX).first
+    page.goto("https://www.facebook.com/settings/?tab=profile", wait_until="domcontentloaded")
+    try:
+        box.wait_for(timeout=15_000)
+        return box
+    except Exception:
+        pass
+    page.goto("https://www.facebook.com/settings/?tab=additional_profile_info_category", wait_until="domcontentloaded")
+    page.wait_for_timeout(5000)
+    name_link = page.get_by_text(rx("Name", "Tên"), exact=True).first   # (nút "Username" cũng chứa chữ Name)
+    if name_link.count():
+        name_link.click(timeout=15_000)
+        try:
+            box.wait_for(timeout=15_000)
+            return box
+        except Exception:
+            pass
+    raise UploadError("Facebook không mở ô đổi tên Trang (trang cài đặt không có mục Name — có thể Trang vừa đổi tên, "
+                      "60 ngày mới đổi lại được, hoặc giao diện Facebook đã đổi)")
 
 
 def facebook(page, name: str, avatar: str, target_name: str = "", notify=None, password: str = "") -> list[str]:
@@ -136,12 +187,7 @@ def facebook(page, name: str, avatar: str, target_name: str = "", notify=None, p
         dlg.wait_for(state="hidden", timeout=90_000)
         done.append("ảnh đại diện")
     if name:
-        page.goto("https://www.facebook.com/settings/?tab=additional_profile_info_category", wait_until="domcontentloaded")
-        page.wait_for_timeout(5000)
-        page.get_by_text(rx("Name", "Tên"), exact=True).first.click(timeout=30_000)   # (nút "Username" cũng chứa chữ Name)
-        page.wait_for_timeout(2500)
-        box = page.locator("input[type=text]:not([role=combobox])").first
-        box.wait_for(timeout=20_000)
+        box = _fb_name_box(page)
         if box.input_value().strip() == name:
             done.append("tên đã đúng sẵn")
         else:
@@ -205,6 +251,20 @@ def facebook_name(page, target_name: str = "") -> str:
     h1 = page.locator("[role=main] h1").first
     if h1.count() and h1.inner_text().strip():
         return h1.inner_text().strip()
+    # Giao diện Trang mới: tiêu đề tab chỉ là "Facebook", tên Trang nằm ở thanh bên trái, ngay dưới "Manage Page"
+    try:
+        page.locator("[role=navigation] h1").first.wait_for(timeout=10_000)
+    except Exception:
+        pass
+    side = page.evaluate("""() => {
+        const vis = (e) => !!(e.offsetWidth || e.offsetHeight);
+        const h1 = [...document.querySelectorAll('[role=navigation] h1')].find(vis);
+        if (!h1) return '';
+        const h2 = [...h1.closest('[role=navigation]').querySelectorAll('h2')].find(vis);
+        return h2 ? h2.innerText.trim() : '';
+    }""")
+    if side:
+        return side
     raise UploadError("Facebook: không đọc được tên Trang")
 
 
@@ -242,9 +302,20 @@ def youtube(page, name: str, avatar: str) -> list[str]:
     done = []
     if avatar:
         page.locator("ytcp-profile-image-upload input#file-selector").set_input_files(avatar)
-        dlg = page.locator("ytcp-dialog#editor-dialog")
-        dlg.locator("ytcp-button#done-button").click(timeout=60_000)   # hộp cắt ảnh -> Xong
-        dlg.wait_for(state="hidden", timeout=30_000)
+        # Hộp "Tùy chỉnh ảnh" -> Xong. Phải chờ ảnh nạp xong vào khung cắt (bấm sớm thì YouTube bỏ qua), và kiểm tra
+        # chính nút Xong đã ẩn (thẻ ytcp-dialog bên ngoài luôn bị coi là "ẩn" nên không dùng để kiểm tra được)
+        ok_btn = page.locator("ytcp-dialog#editor-dialog ytcp-button#done-button")
+        ok_btn.wait_for(state="visible", timeout=60_000)
+        page.wait_for_timeout(3000)
+        for _ in range(3):
+            ok_btn.click(timeout=30_000)
+            try:
+                ok_btn.wait_for(state="hidden", timeout=15_000)
+                break
+            except Exception:
+                page.wait_for_timeout(2000)
+        else:
+            raise UploadError("YouTube: bấm Xong ở hộp cắt ảnh mà hộp không đóng — ảnh chưa được nhận")
         done.append("ảnh đại diện")
     if name and box.input_value().strip() != name:
         if not box.is_editable():

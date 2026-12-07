@@ -166,6 +166,7 @@ def _rename_chan_settings(old_names: set, new: str):
     shop["outro_off"] = move_list(shop["outro_off"])
     shop["product_off"] = move_list(shop["product_off"])
     db.set_setting("tiktok_shop", json.dumps(shop, ensure_ascii=False))
+    db.set_setting("group_sections", json.dumps(move_dict(db.group_sections()), ensure_ascii=False))
 
 
 @app.put("/api/groups/rename")
@@ -235,7 +236,8 @@ IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 @app.post("/api/groups/brand")
 def brand_group(group: str = Form(...), name: str = Form(""), platforms: str = Form(""),
-                fb_password: str = Form(""), rename_tool: str = Form(""), avatar: UploadFile | None = File(None)):
+                fb_password: str = Form(""), rename_tool: str = Form(""), tiktok_id: str = Form(""),
+                avatar: UploadFile | None = File(None)):
     """Đổi tên + ảnh đại diện của kênh TRÊN NỀN TẢNG (TikTok / Trang Facebook / YouTube), chạy nền."""
     name = name.strip()
     path = ""
@@ -248,17 +250,67 @@ def brand_group(group: str = Form(...), name: str = Form(""), platforms: str = F
         with dest.open("wb") as w:
             shutil.copyfileobj(avatar.file, w)
         path = str(dest)
-    if not name and not path:
-        raise HTTPException(400, "Hãy nhập tên mới hoặc chọn ảnh đại diện")
+    tiktok_id = tiktok_id.strip().lstrip("@")
+    if not name and not path and not tiktok_id:
+        raise HTTPException(400, "Hãy nhập tên mới, TikTok ID mới hoặc chọn ảnh đại diện")
     try:
         return branding.start(group, name, path, [p.strip() for p in platforms.split(",") if p.strip()], fb_password,
-                              rename=do_rename_group if rename_tool == "1" else None)
+                              rename=do_rename_group if rename_tool == "1" else None, tiktok_id=tiktok_id)
     except UploadError as e:
         raise HTTPException(409, str(e))
 
 
 class GroupIn(BaseModel):
     group: str
+
+
+GROUP_SECTIONS = {"sins", "the24", "other"}
+
+
+class GroupSectionIn(BaseModel):
+    group: str
+    section: str = ""   # "" = tự xếp theo tên như cũ
+
+
+class PostOffIn(BaseModel):
+    ids: list[int]
+    off: bool
+
+
+@app.get("/api/post_off")
+def get_post_off():
+    return sorted(db.post_off())
+
+
+@app.put("/api/post_off")
+def put_post_off(body: PostOffIn):
+    """Bật / tắt cho phép đăng của các tài khoản (cả kênh = mọi tài khoản của kênh, hoặc một nền tảng)."""
+    s = db.post_off()
+    s = s | set(body.ids) if body.off else s - set(body.ids)
+    db.set_post_off(s)
+    return sorted(s)
+
+
+@app.get("/api/groups/sections")
+def get_group_sections():
+    return db.group_sections()
+
+
+@app.put("/api/groups/section")
+def set_group_section(body: GroupSectionIn):
+    """Chuyển kênh sang mục khác ở Danh sách tài khoản (Thất đại tội / The 24 / Kênh khác)."""
+    group, sec = body.group.strip(), body.section.strip()
+    if not group:
+        raise HTTPException(400, "Thiếu tên kênh")
+    if sec and sec not in GROUP_SECTIONS:
+        raise HTTPException(400, "Mục không hợp lệ")
+    d = db.group_sections()
+    if sec:
+        d[group] = sec
+    else:
+        d.pop(group, None)
+    db.set_setting("group_sections", json.dumps(d, ensure_ascii=False))
+    return {"ok": True}
 
 
 @app.post("/api/groups/sync-names")
@@ -582,6 +634,7 @@ def channel_stock():
     pf_order = list(PLATFORMS.keys())
 
     accs = db.rows("SELECT * FROM accounts ORDER BY id")
+    post_off = db.post_off()
     chans: dict[str, dict] = {}
     acc_to_chan: dict[int, str] = {}
     for a in accs:
@@ -612,6 +665,7 @@ def channel_stock():
                 "id": a["id"],
                 "platform": a["platform"],
                 "name": a["name"],
+                "off": a["id"] in post_off,
                 "upcoming": len(up),
                 "failed": failed,
                 "last_at": pf_last,
