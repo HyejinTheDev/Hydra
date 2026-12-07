@@ -1,5 +1,6 @@
 """Luồng nền: lấy các job đến giờ đăng và chạy lần lượt từng job."""
 import logging
+import random
 import threading
 import time
 import traceback
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from . import db
+from . import db, media
 from .browser import launch, mark_clones_stale, prepare_profile, profile_key, profile_lock, worker_key
 from .config import PLATFORMS, SHOTS_DIR
 from .platforms import COMMENTERS, UPLOADERS
@@ -106,6 +107,46 @@ def _first_comment(page, job, url, final=True):
         return True
 
 
+SHOP_PLATFORMS = {"tiktok", "facebook", "threads"}   # nền tảng gắn giỏ hàng / link sản phẩm
+
+
+def _apply_shop_set(job):
+    """Chọn 1 'bộ sản phẩm' của kênh (video mẫu + Product ID TikTok + link Facebook) để video nối cuối
+    khớp với sản phẩm được gắn. Cùng một video gốc trên các nền tảng của cùng kênh luôn ra cùng một bộ.
+    Trả về file video đã nối (cần xoá sau khi đăng) hoặc None."""
+    if job["platform"] not in SHOP_PLATFORMS:
+        return None
+    shop = db.tiktok_shop()
+    folder = shop["outro_folder"]
+    chan = db.chan_key(job)
+    sets = shop["sets"].get(chan, [])
+    outro = None
+    if sets:
+        pick = random.Random(f"{chan}|{Path(job['video_path']).name}").choice(sets)
+        if pick["video"]:
+            outro = media.resolve_outro(folder, pick["video"])
+        if job["platform"] == "tiktok":
+            if shop["product_enabled"] and chan not in shop["product_off"]:
+                job["product"] = pick["tiktok"]
+            elif pick["tiktok"]:   # tắt gắn giỏ hàng (toàn bộ hoặc riêng kênh này) -> đăng không kèm sản phẩm
+                job["product"] = ""
+                log.info("Job #%s: đang tắt gắn giỏ hàng TikTok -> bỏ qua sản phẩm %s", job["id"], pick["tiktok"])
+        elif pick["link"]:
+            # link phải khớp video nối cuối -> ghi đè bình luận (lưu lại để bài hẹn giờ gắn sau cũng đúng)
+            job["first_comment"] = pick["link"]
+            db.execute("UPDATE jobs SET first_comment=? WHERE id=?", (pick["link"], job["id"]))
+    elif shop["outro_enabled"]:
+        files = media.list_outros(folder)
+        if files:
+            outro = random.choice(files)
+    if not (shop["outro_enabled"] and outro) or chan in shop["outro_off"]:
+        return None   # tắt nối video (toàn bộ hoặc riêng kênh này) -> vẫn gắn sản phẩm / link như thường
+    log.info("Job #%s: nối video mẫu %s vào cuối…", job["id"], Path(outro).name)
+    merged = media.append_outro(job["video_path"], outro, job["id"])
+    job["video_path"] = str(merged)
+    return merged
+
+
 def run_job(job):
     key = _key(job)
     lock = profile_lock(key)
@@ -119,6 +160,7 @@ def run_job(job):
     if not ready:   # chưa chép được profile (profile gốc đang mở) -> thử lại sau
         lock.release()
         return False
+    merged = None
     try:
         db.execute("UPDATE jobs SET status='running', started_at=?, error=NULL, run_now=0 WHERE id=?", (db.now(), job["id"]))
         log.info("Job #%s: %s -> %s (%s)", job["id"], Path(job["video_path"]).name, job["platform"], job["account_name"])
@@ -126,6 +168,7 @@ def run_job(job):
             raise UploadError(f"Không tìm thấy file video: {job['video_path']}")
 
         job = dict(job)
+        merged = _apply_shop_set(job)
         job["schedule_at"] = None
         if job.get("publish_mode") == "platform":
             t = datetime.fromisoformat(job["scheduled_at"])
@@ -185,6 +228,11 @@ def run_job(job):
         log.error("Job #%s lỗi: %s", job["id"], e)
     finally:
         lock.release()
+        if merged:
+            try:
+                merged.unlink(missing_ok=True)
+            except OSError:
+                pass
     return True
 
 

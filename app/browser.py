@@ -3,6 +3,7 @@
 - Tài khoản không có nhóm: mỗi tài khoản một profile (thư mục data/profiles/<id>).
 - Tài khoản cùng "nhóm Chrome": dùng chung một profile -> một cửa sổ Chrome, mỗi nền tảng một tab.
 """
+import json
 import re
 import shutil
 import threading
@@ -30,9 +31,27 @@ def profile_lock(key: str) -> threading.Lock:
     return _profile_locks[key]
 
 
+def _no_translate(profile):
+    """Tắt 'Dịch trang' của Chrome trong profile. Cờ --disable-features=Translate không còn tác dụng ở Chrome mới,
+    mà bản dịch máy làm hỏng giao diện (YouTube Studio / TikTok / Facebook không nhận thay đổi, chữ nút bị dịch sai)."""
+    f = profile / "Default" / "Preferences"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if (d.get("translate") or {}).get("enabled") is False:
+        return
+    d.setdefault("translate", {})["enabled"] = False
+    try:
+        f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def launch(pw, key: str, headless: bool = False):
     profile = PROFILES_DIR / key
     profile.mkdir(parents=True, exist_ok=True)
+    _no_translate(profile)
     opts = dict(
         user_data_dir=str(profile),
         headless=headless,

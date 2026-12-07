@@ -139,3 +139,35 @@ def channel_comment_off() -> list:
 
 def channel_comment_enabled(acc) -> bool:
     return chan_key(acc) not in channel_comment_off()
+
+
+# ---------------- Bộ sản phẩm: video nối cuối + giỏ hàng TikTok + link Facebook ----------------
+DEFAULT_OUTRO_FOLDER = r"C:\Users\admin\Videos\Video_mau"
+SET_FIELDS = ("video", "tiktok", "link")
+
+
+def clean_sets(raw) -> dict:
+    sets = {}
+    for k, lst in (raw or {}).items():
+        if not isinstance(lst, list):
+            continue
+        rows = [{f: str(x.get(f) or "").strip() for f in SET_FIELDS} for x in lst if isinstance(x, dict)]
+        rows = [x for x in rows if any(x.values())]
+        if rows and str(k).strip():
+            sets[str(k).strip()] = rows
+    return sets
+
+
+def tiktok_shop() -> dict:
+    """{outro_enabled, outro_folder, outro_off: [kênh tắt nối video mẫu],
+        product_enabled, product_off: [kênh tắt gắn giỏ hàng TikTok],
+        sets: {kênh: [{video: file trong thư mục mẫu, tiktok: Product ID, link: bình luận Facebook}]}}."""
+    d = _json_setting("tiktok_shop", {})
+    return {
+        "outro_enabled": bool(d.get("outro_enabled", False)),
+        "outro_folder": str(d.get("outro_folder") or DEFAULT_OUTRO_FOLDER),
+        "outro_off": [str(k) for k in d.get("outro_off") or [] if str(k).strip()],
+        "product_enabled": bool(d.get("product_enabled", True)),
+        "product_off": [str(k) for k in d.get("product_off") or [] if str(k).strip()],
+        "sets": clean_sets(d.get("sets") if isinstance(d.get("sets"), dict) else {}),
+    }

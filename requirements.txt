@@ -4,3 +4,4 @@ playwright==1.49.1
 python-multipart==0.0.20
 easyocr==1.7.2
 opencv-python-headless==5.1.0.95
+Pillow==13.0.0

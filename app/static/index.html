@@ -63,6 +63,14 @@
   .gem-tab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .gem-tab .dot.busy { background: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 25%, transparent); }
   .gem-tab .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gem-tab .txt.muted { flex: 1; min-width: 0; }
+  .gem-acc { table-layout: fixed; }
+  .gem-acc td { overflow-wrap: anywhere; }
+  .gem-acc th:nth-child(1) { width: 17%; } .gem-acc th:nth-child(3) { width: 110px; }
+  .gem-acc th:nth-child(4) { width: 22%; } .gem-acc th:nth-child(5) { width: 170px; }
+  .gem-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .gem-acc .gem-bar { min-width: 0; }
+  .gem-note { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .gem-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; min-width: 90px; margin-top: 4px; }
   .gem-bar i { display: block; height: 100%; background: var(--ok); }
   tr.dy-done td { background: color-mix(in srgb, var(--ok) 9%, transparent); }
@@ -94,6 +102,8 @@
   .switch .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: left .15s; }
   .switch input:checked + .sw { background: #2e9d5b; }
   .switch input:checked + .sw::after { left: 20px; }
+  .gem-pick .gsw { padding: 7px 12px; font-size: 13.5px; opacity: .7; }
+  .gem-pick .gsw.on { opacity: 1; }
   @media (max-width: 700px) { .tray-item { grid-template-columns: 1fr; } }
   .pill { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 10px 5px 6px; border-radius: 999px; cursor: pointer;
           border: 1px solid var(--line); font-weight: 400; font-size: 13px; user-select: none; }
@@ -144,10 +154,20 @@
   .preset .x { padding: 5px 7px; color: var(--muted); border-left: 1px solid var(--line); }
   .preset .x:hover { color: var(--err); }
   tr.grp td { background: var(--bg); border-bottom: 1px solid var(--line); padding: 8px 10px; }
+  tr.sec td { background: color-mix(in srgb, var(--primary) 14%, var(--card)); border-left: 3px solid var(--primary);
+              font-size: 14px; padding: 10px 12px; }
+  .link-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px; font-size: 11.5px;
+                background: color-mix(in srgb, #7b5cff 22%, transparent); color: var(--text); }
   .grp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-right: 8px; }
   .seg button { border: 0; background: var(--card); color: var(--muted); padding: 5px 12px; cursor: pointer; font: inherit; font-size: 13px; }
   .seg button.on { background: var(--primary); color: #fff; font-weight: 600; }
+  .acc-tabs { display: flex; flex-wrap: wrap; margin: 4px 0 12px; }
+  .acc-tabs button { flex: 1; padding: 9px 14px; font-size: 13.5px; border-right: 1px solid var(--line); }
+  .acc-tabs button:last-child { border-right: 0; }
+  .acc-tabs button:not(.on):hover { color: var(--text); background: color-mix(in srgb, var(--primary) 10%, var(--card)); }
+  .tab-n { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 6px; border-radius: 9px; font-size: 11.5px;
+           background: color-mix(in srgb, currentColor 18%, transparent); }
   .week { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .wk-row { display: grid; grid-template-columns: 56px repeat(7, minmax(0, 1fr)); }
   .wk-head { background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -298,6 +318,14 @@
       <div class="muted" style="font-size:12.5px;margin-top:12px">💬 <b>Bình luận affiliate</b> (Facebook, Threads) lấy theo <b>link của từng kênh</b> trong
         <a href="#" onclick="openTray();return false">khay link (tab Gắn bình luận)</a>. Video nào cần link khác → bấm <b>💬</b> ở dòng video đó.
         Kênh chưa có link hoặc đang tắt → không bình luận.</div>
+      <label class="acc-pick" style="padding:6px 10px;margin-top:12px;max-width:none"><input type="checkbox" id="upOutroOn"
+          onchange="$('#ttOutroOn').checked = this.checked; saveTiktokShop(true, 'outro')">
+        <span>🎬 <b>Ghép video review sản phẩm</b> (video mẫu) vào cuối video khi đăng TikTok / Facebook / Threads
+        <span class="muted">— tắt: đăng video gốc, vẫn gắn sản phẩm / link. Tắt riêng từng kênh ở tab Cài đặt.</span></span></label>
+      <label class="acc-pick" style="padding:6px 10px;margin-top:8px;max-width:none"><input type="checkbox" id="upProductOn"
+          onchange="$('#ttProductOn').checked = this.checked; saveTiktokShop(true, 'product')">
+        <span>🛒 <b>Gắn sản phẩm (giỏ hàng) khi đăng TikTok</b>
+        <span class="muted">— tắt: TikTok đăng không kèm sản phẩm, Facebook vẫn bình luận link. Tắt riêng từng kênh ở tab Cài đặt.</span></span></label>
       <div class="row">
         <div><label>Chế độ hiển thị YouTube</label>
           <select id="ytvis"><option value="PUBLIC">Công khai</option><option value="UNLISTED">Không công khai</option><option value="PRIVATE">Riêng tư</option></select></div>
@@ -431,7 +459,7 @@
       <p class="muted" style="margin-top:0">Mỗi tài khoản Gmail có sẵn <b>3 tab Gemini</b> (cuộc trò chuyện đã cài quy trình).
         Mỗi lần bấm <b>Nạp video</b>: <b>mỗi tab nhận 1 video</b> (3 tài khoản × 3 tab = 9 video/lượt). Tool <b>không tải video về</b> —
         bạn tự vào từng tab kiểm tra rồi tải.</p>
-      <div class="table-wrap"><table><thead><tr><th>Tài khoản</th><th>Tab (cuộc trò chuyện)</th><th>Tiến độ</th><th>Trạng thái</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="gem-acc"><thead><tr><th>Tài khoản</th><th>Tab (cuộc trò chuyện)</th><th>Tiến độ</th><th>Trạng thái</th><th></th></tr></thead>
         <tbody id="gaccBody"></tbody></table></div>
       <div class="row" style="margin-top:14px">
         <div style="flex:0 0 200px"><label>Thêm tài khoản — tên gợi nhớ</label><input type="text" id="gNewName" placeholder="VD: Gemini 1"></div>
@@ -553,10 +581,10 @@
     <div class="card" id="dyListCard" hidden>
       <h2 id="dyTitle">Danh sách video</h2>
       <div class="quick">
-        <button class="btn sm" onclick="dyPick('all')">Chọn tất cả</button>
-        <button class="btn sm" onclick="dyPick('fresh')"><span class="tag-new">MỚI</span>Chọn video mới</button>
-        <button class="btn sm" onclick="dyPick('new')">Chọn video chưa tải</button>
-        <button class="btn sm" onclick="dyPick('none')">Bỏ chọn</button>
+        <button class="btn sm" data-pick="all" onclick="dyPick('all')">Chọn tất cả</button>
+        <button class="btn sm" data-pick="fresh" onclick="dyPick('fresh')"><span class="tag-new">MỚI</span>Chọn video mới</button>
+        <button class="btn sm" data-pick="new" onclick="dyPick('new')">Chọn video chưa tải</button>
+        <button class="btn sm" data-pick="none" onclick="dyPick('none')">Bỏ chọn</button>
         <label style="display:inline-flex;gap:4px;align-items:center;margin:0 0 0 8px;font-weight:400"><input type="checkbox" id="dyHideDone" onchange="dyRender()"> Ẩn video đã tải</label>
         <span class="muted" id="dyPickInfo"></span>
       </div>
@@ -596,6 +624,7 @@
     </div>
     <div class="card">
       <h2>Danh sách tài khoản</h2>
+      <div class="seg acc-tabs" id="accTabs"></div>
       <div class="table-wrap"><table><thead><tr><th>Nền tảng</th><th>Tên</th><th>Đã đăng</th><th>Lần cuối</th><th></th></tr></thead><tbody id="abody"></tbody></table></div>
       <ul class="help muted">
         <li>Bấm <b>Mở Chrome</b> (hoặc <b>Đăng nhập</b>): một cửa sổ Chrome mở ra với tab đăng nhập của từng nền tảng trong nhóm. Đăng nhập lần lượt từng tab, sau đó <b>đóng cửa sổ</b>. Phiên đăng nhập được lưu lại cho các lần đăng sau.</li>
@@ -619,6 +648,24 @@
         <li>Nếu đăng lỗi, xem ảnh chụp màn hình lỗi trong tab Lịch sử rồi bấm <b>Thử lại</b>.</li>
         <li>Phải để chương trình chạy (không tắt cửa sổ dòng lệnh) thì video hẹn giờ mới được đăng.</li>
       </ul>
+    </div>
+    <div class="card">
+      <h2>Bộ sản phẩm: video nối cuối + giỏ hàng TikTok + link Facebook</h2>
+      <label class="acc-pick" style="max-width:720px"><input type="checkbox" id="ttOutroOn" onchange="saveTiktokShop(true, 'outro')">
+        <span><b>Bật nối video mẫu</b> (review sản phẩm) vào cuối mỗi video trước khi đăng TikTok / Facebook — tắt thì đăng video gốc, vẫn gắn sản phẩm / link</span></label>
+      <label class="acc-pick" style="max-width:720px"><input type="checkbox" id="ttProductOn" onchange="saveTiktokShop(true, 'product')">
+        <span><b>Bật gắn sản phẩm (giỏ hàng) TikTok</b> — tắt thì TikTok đăng không kèm sản phẩm; video mẫu và link Facebook vẫn như thường</span></label>
+      <div style="margin:8px 0">Thư mục video mẫu:
+        <input id="ttOutroFolder" style="width:420px"> <span class="muted" id="ttOutroCount"></span>
+        <button onclick="saveTiktokShop(true)">Tải lại danh sách video</button></div>
+      <ul class="help muted">
+        <li>Mỗi <b>bộ</b> = 1 video mẫu + Product ID trên TikTok + bình luận/link Facebook <b>của cùng một sản phẩm</b>.</li>
+        <li>Khi đăng, tool chọn 1 bộ của kênh: nối đúng video mẫu đó, TikTok gắn đúng sản phẩm đó, Facebook bình luận đúng link đó. Cùng một video gốc thì TikTok và Facebook ra cùng một bộ.</li>
+        <li>Có thể tắt nối video / gắn giỏ hàng riêng từng kênh bằng ô <b>Nối video mẫu</b> / <b>Gắn giỏ TikTok</b> cạnh tên kênh (lưu ngay khi bấm).</li>
+        <li>Kênh có bộ sản phẩm sẽ dùng link của bộ thay cho link affiliate chung của kênh. Kênh không có bộ nào thì nối ngẫu nhiên một video trong thư mục mẫu và không gắn sản phẩm.</li>
+      </ul>
+      <div id="ttSets"></div>
+      <button class="primary" style="margin-top:10px" onclick="saveTiktokShop()">Lưu</button>
     </div>
   </section>
 </main>
@@ -1120,6 +1167,24 @@ async function ccRun(ids) {
 }
 function ccRunSelected() { if (!CCSEL.size) return toast("Chưa chọn bài nào"); ccRun([...CCSEL]); }
 
+// Chia danh sách tài khoản thành mục theo tên nhóm Chrome
+const GREEK = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu",
+               "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega"];
+const plainName = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
+// Xét chữ ĐẦU của tên: "Alpha", "alpha01", "Alpha Phẫn Nộ", "Gamma Tri Ân" -> chữ Hy Lạp tương ứng
+const greekIdx = (name) => GREEK.indexOf((plainName(name).trim().match(/^[a-z]+/) || [""])[0]);
+function accSection(name) {
+  if (plainName(name).startsWith("cheems")) return "sins";   // Thất đại tội: các kênh Cheems
+  if (greekIdx(name) >= 0) return "the24";                   // The 24: tên chữ cái Hy Lạp (Alpha, Beta, Gamma…)
+  return "other";
+}
+const byName = (x, y) => x.name.localeCompare(y.name, "vi", {numeric: true});
+const ACC_SECTIONS = [
+  {key: "sins", icon: "😈", title: "Thất đại tội", sort: byName},
+  {key: "the24", icon: "🔠", title: "The 24", sort: (x, y) => greekIdx(x.name) - greekIdx(y.name) || byName(x, y)},
+  {key: "other", icon: "📦", title: "Kênh khác", sort: byName},
+];
+let ACC_TABS = [], ACC_TAB = localStorage.getItem("accTab") || "gemini";   // tab đang xem ở Danh sách tài khoản
 async function loadAccounts() {
   await ensureChanCmt();
   const accs = ACCS = await api("/api/accounts");
@@ -1179,20 +1244,205 @@ async function loadAccounts() {
       ? `<div class="muted">${a.target_name ? `Đăng lên Trang: <b>${esc(a.target_name)}</b>` : "Đăng lên trang cá nhân"}
          · <a href="#" onclick="changeTarget(${a.id});return false">sửa</a></div>` : ""}</td><td>${a.success_count}</td><td>${fmt(a.last_success)}</td>
     <td style="text-align:right;white-space:nowrap">${a.browser_group ? "" : `<button class="btn sm" onclick="login(${a.id})">Đăng nhập</button> `}
+    <button class="btn sm" onclick="renameAccount(${a.id})">Đổi tên</button>
     <button class="btn sm" onclick="changeGroup(${a.id})">Đổi nhóm</button>
     <button class="btn sm danger" onclick="delAccount(${a.id})">Xoá</button></td></tr>`;
-  let html = groups.map(g => `<tr class="grp"><td colspan="5"><div class="grp-head">
-      <span>🌐 Nhóm Chrome: <b>${esc(g.name)}</b> <span class="muted">· ${g.list.length} tab</span></span>
-      <button class="btn sm primary" onclick="login(${g.list[0].id})">Mở Chrome (${g.list.length} tab)</button></div></td></tr>`
-    + g.list.map(accRow).join("")).join("");
-  if (solo.length) html += (groups.length ? `<tr class="grp"><td colspan="5"><div class="grp-head"><span>Chrome riêng từng tài khoản</span></div></td></tr>` : "") + solo.map(accRow).join("");
-  $("#abody").innerHTML = html || `<tr><td colspan="5" class="empty">Chưa có tài khoản</td></tr>`;
+  // Tài khoản Gemini (tab Dịch video) — nhận ra kênh nào cũng là tài khoản Gemini nhờ cùng Gmail đăng nhập
+  let gaccs = [];
+  try { gaccs = await api("/api/gem/accounts"); } catch (e) {}
+  gaccs.sort((x, y) => x.name.localeCompare(y.name, "vi", {numeric: true}));
+  const emailsOf = (s) => (s || "").toLowerCase().split(/\s*,\s*/).filter(Boolean);
+  const gemOfEmail = new Map();
+  gaccs.forEach(a => emailsOf(a.email).forEach(e => gemOfEmail.set(e, a)));
+  groups.forEach(g => {
+    const emails = new Set(g.list.flatMap(a => emailsOf(a.email)));
+    g.gems = [...new Set([...emails].map(e => gemOfEmail.get(e)).filter(Boolean))];
+    g.gems.forEach(ga => (ga.chans ||= []).push(g.name));
+    g.sec = accSection(g.name);
+  });
+  const gemBadge = (names) => `<span class="link-badge" title="Cùng Gmail với tài khoản Gemini">✨ Gemini: ${names.map(esc).join(", ")}</span>`;
+  const chanBadge = (names) => `<span class="link-badge" title="Cùng Gmail với kênh đăng video">🔗 Kênh: ${names.map(esc).join(", ")}</span>`;
+  const secHead = (icon, title, n, unit, note) => `<tr class="sec"><td colspan="5">${icon} <b>${title}</b> <span class="muted">· ${n} ${unit}${note ? " · " + note : ""}</span></td></tr>`;
+  const groupHtml = (g) => `<tr class="grp"><td colspan="5"><div class="grp-head">
+      <span>🌐 Nhóm Chrome: <b>${esc(g.name)}</b> <span class="muted">· ${g.list.length} tab</span>${g.gems.length ? " " + gemBadge(g.gems.map(x => x.name)) : ""}</span>
+      <span style="white-space:nowrap"><button class="btn sm" data-g="${esc(g.name)}" onclick="brandDlg(this.dataset.g)" title="Đổi tên + ảnh đại diện ngay trên TikTok / Facebook / YouTube">🎨 Tên & avatar</button>
+      <button class="btn sm" data-g="${esc(g.name)}" onclick="syncNames(this.dataset.g)" title="Mở Chrome của kênh, đọc tên thật trên TikTok / Trang Facebook / YouTube rồi cập nhật vào tool">🔄 Lấy tên thật</button>
+      <button class="btn sm" data-g="${esc(g.name)}" onclick="renameGroup(this.dataset.g)" title="Chỉ đổi tên kênh trong tool">✎ Đổi tên kênh</button>
+      <button class="btn sm primary" onclick="login(${g.list[0].id})">Mở Chrome (${g.list.length} tab)</button></span></div>
+      <div class="brand-st" data-brand="${esc(g.name)}">${brandHtml(g.name)}</div></td></tr>`
+    + g.list.map(accRow).join("");
+  const gemRow = (a) => {
+    const c = a.counts || {}, [cls, lbl] = GACC_ST[a.status] || ["", a.status];
+    const last = Object.values(a.running || {}).map(x => x.at).filter(Boolean).sort().pop();
+    return `<tr><td><span class="pf" style="background:#7b5cff;color:#fff">Gemini</span></td>
+      <td>${esc(a.name)} <span class="muted">· ${a.tabs.length} tab</span> <span class="st ${cls}">${lbl}</span>${c.pending ? ` <span class="muted">· ${c.pending} chờ nạp</span>` : ""}${a.chans ? " " + chanBadge(a.chans) : ""}
+        <div class="muted">📧 ${a.email ? esc(a.email) : "chưa đăng nhập Gmail"}</div></td>
+      <td>${c.done || 0}</td><td>${last ? fmt(last) : "—"}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn sm" onclick="gemLogin(${a.id})">Mở Chrome</button>
+        <button class="btn sm" onclick="renameGem(${a.id})">Đổi tên</button>
+        <button class="btn sm danger" onclick="gemDel(${a.id}).then(loadAccounts)">Xoá</button></td></tr>`;
+  };
+  GEM_ACCS = gaccs;
+  // Mỗi mục là một tab: 1. Gemini · 2. Thất đại tội · 3. The 24 · 4. Kênh khác (+ tài khoản Chrome riêng)
+  const both = gaccs.filter(a => a.chans).length;
+  const tabs = [{key: "gemini", icon: "✨", title: "Tài khoản Gemini", n: gaccs.length,
+                 html: (both ? secHead("✨", "Tài khoản Gemini", gaccs.length, "tài khoản", `${both} tài khoản cũng là kênh đăng video`) : "")
+                       + gaccs.map(gemRow).join("")}];
+  for (const s of ACC_SECTIONS) {
+    const gs = groups.filter(g => g.sec === s.key).sort(s.sort);
+    const extra = s.key === "other" ? solo : [];
+    tabs.push({key: s.key, icon: s.icon, title: s.title, n: gs.length + extra.length,
+               html: gs.map(groupHtml).join("")
+                     + (extra.length ? `<tr class="grp"><td colspan="5"><div class="grp-head"><span>Chrome riêng từng tài khoản</span></div></td></tr>` + extra.map(accRow).join("") : "")});
+  }
+  ACC_TABS = tabs;
+  GROUP_PFS = Object.fromEntries(groups.map(g => [g.name, g.list.map(a => a.platform)]));
+  showAccTab(ACC_TAB);
   updatePlan();
+}
+function showAccTab(key) {
+  const t = ACC_TABS.find(x => x.key === key) || ACC_TABS[0];
+  if (!t) return;
+  ACC_TAB = t.key;
+  localStorage.setItem("accTab", t.key);
+  $("#accTabs").innerHTML = ACC_TABS.map((x, i) => `<button class="${x.key === t.key ? "on" : ""}" onclick="showAccTab('${x.key}')">
+    ${x.icon} ${i + 1}. ${esc(x.title)} <span class="tab-n">${x.n}</span></button>`).join("");
+  $("#abody").innerHTML = t.html || `<tr><td colspan="5" class="empty">Chưa có tài khoản nào trong mục này</td></tr>`;
 }
 async function addAccount() {
   try { await api("/api/accounts", json("POST", {platform: $("#newPf").value, name: $("#newName").value, browser_group: $("#newGroup").value,
           target_name: $("#newPf").value === "facebook" ? $("#newTarget").value : ""}));
         $("#newName").value = ""; loadAccounts(); toast("Đã thêm. Bấm 'Đăng nhập' / 'Mở Chrome' để đăng nhập."); }
+  catch (e) { toast(e.message); }
+}
+async function renameGroup(old) {
+  const t = prompt(`Tên mới cho kênh "${old}"\n(giữ nguyên đăng nhập Chrome, link bình luận và bộ sản phẩm của kênh):`, old);
+  if (t === null || !t.trim() || t.trim() === old) return;
+  try {
+    await api("/api/groups/rename", json("PUT", {old, new: t.trim()}));
+    if (calAcc === old) setCalAcc(t.trim());   // đang lọc lịch theo kênh này
+    await ensureChanCmt(true);
+    await loadStock();
+    loadAccounts(); loadComments(); loadTiktokShop(); loadCalendar();
+    toast(`Đã đổi tên kênh thành "${t.trim()}"`);
+  } catch (e) { toast(e.message); }
+}
+// ---- Đổi tên + ảnh đại diện của kênh NGAY TRÊN NỀN TẢNG (TikTok / Trang Facebook / YouTube)
+const BRAND_PFS = ["tiktok", "facebook", "youtube"];
+let BRAND = {}, GROUP_PFS = {}, brandTimer = null, BRAND_RUNNING = new Set();
+function brandHtml(group) {
+  const s = BRAND[group];
+  if (!s) return "";
+  const icon = {waiting: "⏳", running: "🔄", done: "✅", failed: "❌", input: "🔑"};
+  const run = s.state === "running";
+  const head = s.mode === "sync" ? `🔄 ${run ? "Đang lấy" : "Lần lấy gần nhất"} tên thật trên nền tảng:`
+    : `🎨 ${run ? "Đang đổi" : "Lần đổi gần nhất"}${s.name ? ` tên "<b>${esc(s.name)}</b>"` : ""}${s.avatar ? " + ảnh đại diện" : ""}:`;
+  let tail = "";
+  if (s.renamed) tail += `<div style="font-size:12.5px">✅ Đã đổi luôn tên kênh trong tool: ${esc(s.renamed.from)} → <b>${esc(s.renamed.to)}</b></div>`;
+  if (s.rename_err) tail += `<div style="font-size:12.5px">❌ Chưa đổi được tên kênh trong tool: ${esc(s.rename_err)}</div>`;
+  if (s.mode === "sync" && !run) {   // các nền tảng cùng một tên mà tên kênh trong tool khác -> gợi ý đổi theo
+    const names = [...new Set(Object.values(s.steps).filter(x => x.name).map(x => x.name))];
+    if (names.length === 1 && names[0] !== group)
+      tail += `<div style="margin-top:4px"><button class="btn sm" data-g="${esc(group)}" data-n="${esc(names[0])}"
+        onclick="renameGroupTo(this.dataset.g, this.dataset.n)">✎ Đổi tên kênh trong tool thành "${esc(names[0])}"</button></div>`;
+  }
+  return `<div class="muted" style="margin-top:6px">${head}</div>`
+    + Object.entries(s.steps).map(([p, x]) => `<div style="font-size:12.5px">${icon[x.state] || ""} <b>${esc(PLATFORMS[p] || p)}</b>: ${esc(x.msg)}${x.shot
+      ? ` · <a href="/api/screenshots/${encodeURIComponent(x.shot)}" target="_blank">Ảnh lỗi</a>` : ""}</div>`).join("") + tail;
+}
+async function loadBrand() {
+  try { BRAND = await api("/api/groups/brand"); } catch { return; }
+  document.querySelectorAll("[data-brand]").forEach(el => el.innerHTML = brandHtml(el.dataset.brand));
+  // Một kênh vừa chạy xong -> tải lại danh sách (tên mới); nếu server đã đổi luôn tên kênh thì tải lại các phần theo kênh
+  const now = new Set(Object.entries(BRAND).filter(([, s]) => s.state === "running").map(([g]) => g));
+  const finished = Object.entries(BRAND).filter(([g, s]) => s.state !== "running" && (BRAND_RUNNING.has(g) || (s.renamed && BRAND_RUNNING.has(s.renamed.from))));
+  BRAND_RUNNING = now;
+  if (finished.length) {
+    const ren = finished.map(([, s]) => s.renamed).filter(Boolean);
+    for (const r of ren) if (calAcc === r.from) setCalAcc(r.to);
+    if (ren.length) { await ensureChanCmt(true); await loadStock(); loadComments(); loadTiktokShop(); loadCalendar(); }
+    loadAccounts();
+  }
+  clearTimeout(brandTimer);
+  if (now.size) brandTimer = setTimeout(loadBrand, 3000);
+}
+async function syncNames(group) {
+  if (!confirm(`Lấy tên thật của kênh "${group}"?
+
+Tool sẽ mở Chrome của kênh, đọc tên đang hiện trên TikTok / Trang Facebook / YouTube `
+               + `rồi ghi vào tool (không thay đổi gì trên nền tảng). Cửa sổ Chrome của kênh phải đang đóng.`)) return;
+  try { await api("/api/groups/sync-names", json("POST", {group})); toast("Đang lấy tên thật… theo dõi ngay dưới tên kênh"); loadBrand(); }
+  catch (e) { toast(e.message); }
+}
+async function renameGroupTo(old, to) {
+  if (!confirm(`Đổi tên kênh trong tool "${old}" thành "${to}"?
+(giữ nguyên đăng nhập Chrome, link bình luận và bộ sản phẩm của kênh)`)) return;
+  try {
+    await api("/api/groups/rename", json("PUT", {old, new: to}));
+    if (calAcc === old) setCalAcc(to);
+    await ensureChanCmt(true);
+    await loadStock();
+    loadAccounts(); loadComments(); loadTiktokShop(); loadCalendar();
+    toast(`Đã đổi tên kênh thành "${to}"`);
+  } catch (e) { toast(e.message); }
+}
+function brandDlg(group) {
+  const pfs = BRAND_PFS.filter(p => (GROUP_PFS[group] || []).includes(p));
+  openDlg(`<h3 style="margin-top:0">🎨 Đổi tên & ảnh đại diện — kênh <b>${esc(group)}</b></h3>
+    <p class="muted" style="margin-top:0">Tool tự mở Chrome của kênh và đổi ngay trên nền tảng (như bạn tự vào sửa hồ sơ).</p>
+    <label>Tên mới <span class="muted">(để trống = giữ tên cũ)</span></label><input type="text" id="brName" value="${esc(group)}">
+    <label style="margin-top:10px">Ảnh đại diện mới <span class="muted">(để trống = giữ ảnh cũ)</span></label>
+    <div style="display:flex;gap:12px;align-items:center"><input type="file" id="brAvatar" accept="image/png,image/jpeg,image/webp"
+      onchange="const f=this.files[0]; $('#brPrev').hidden=!f; if (f) $('#brPrev').src=URL.createObjectURL(f)">
+      <img id="brPrev" hidden style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line)"></div>
+    <label style="margin-top:10px">Đổi trên</label>
+    <div class="quick">${pfs.map(p => `<label class="acc-pick" style="padding:4px 10px"><input type="checkbox" class="brPf" value="${p}" checked> ${esc(PLATFORMS[p] || p)}</label>`).join("")}</div>
+    ${pfs.includes("facebook") ? `<label style="margin-top:10px">Mật khẩu Facebook <span class="muted">(Facebook đòi khi đổi tên Trang · chỉ dùng lần này, không lưu)</span></label>
+      <input type="password" id="brFbPw" autocomplete="off" placeholder="Để trống = tự nhập trong cửa sổ Chrome khi được hỏi">` : ""}
+    <label class="acc-pick" style="padding:4px 10px;margin-top:10px;max-width:none"><input type="checkbox" id="brTool" checked>
+      <span>Đổi xong thì đổi luôn <b>tên kênh trong tool</b> thành tên mới</span></label>
+    <ul class="help muted" style="margin:10px 0 0">
+      <li><b>TikTok</b>: tên chỉ đổi được <b>7 ngày/lần</b>.</li>
+      <li><b>Facebook</b>: tên Trang phải <b>chờ Facebook duyệt</b> và sau đó <b>60 ngày</b> mới đổi lại được. Ảnh đổi ngay.</li>
+      <li><b>YouTube</b>: tên kênh đổi được tối đa <b>2 lần trong 14 ngày</b>.</li>
+      <li>Cửa sổ Chrome của kênh phải đang <b>đóng</b>.</li>
+    </ul>
+    <div class="quick" style="margin-top:14px"><button class="btn primary" data-g="${esc(group)}" onclick="brandStart(this.dataset.g)">Bắt đầu đổi</button>
+      <button class="btn" onclick="$('#dlg').close()">Đóng</button></div>`);
+}
+async function brandStart(group) {
+  const name = $("#brName").value.trim(), file = $("#brAvatar").files[0];
+  const pfs = [...document.querySelectorAll(".brPf:checked")].map(x => x.value);
+  if (!pfs.length) return toast("Chưa chọn nền tảng nào");
+  if (!file && (!name || name === group) && !confirm(`Không chọn ảnh mới, và tên "${name || group}" giữ nguyên.\nVẫn chạy để đặt tên này trên các nền tảng?`)) return;
+  if (name && !confirm(`Đổi tên thật trên ${pfs.map(p => PLATFORMS[p] || p).join(", ")} thành "${name}"?\n\nTikTok 7 ngày, Facebook 60 ngày mới đổi lại được.`)) return;
+  const fd = new FormData();
+  fd.append("group", group); fd.append("name", name); fd.append("platforms", pfs.join(","));
+  if ($("#brFbPw") && pfs.includes("facebook")) fd.append("fb_password", $("#brFbPw").value);
+  if (file) fd.append("avatar", file);
+  fd.append("rename_tool", $("#brTool").checked ? "1" : "0");   // server tự đổi tên kênh trong tool khi xong
+  try {
+    await api("/api/groups/brand", {method: "POST", body: fd});
+    localStorage.removeItem("brandRename");   // cách cũ (trình duyệt tự đổi) — bỏ
+    $("#dlg").close(); toast("Đang đổi tên / ảnh… theo dõi tiến trình ngay dưới tên kênh"); loadBrand();
+  } catch (e) { toast(e.message); }
+}
+let GEM_ACCS = [];   // tài khoản Gemini đang hiện ở tab Tài khoản
+async function renameAccount(id) {
+  const a = ACCS.find(x => x.id === id);
+  if (!a) return;
+  const t = prompt(`Tên mới cho tài khoản ${PLATFORMS[a.platform] || a.platform} "${a.name}"\n(chỉ đổi tên hiển thị, không phải đăng nhập lại):`, a.name);
+  if (t === null || t.trim() === a.name) return;
+  try { await api(`/api/accounts/${id}/name`, json("PUT", {name: t})); loadAccounts(); toast("Đã đổi tên"); }
+  catch (e) { toast(e.message); }
+}
+async function renameGem(id) {
+  const a = GEM_ACCS.find(x => x.id === id);
+  if (!a) return;
+  const t = prompt(`Tên mới cho tài khoản Gemini "${a.name}":`, a.name);
+  if (t === null || t.trim() === a.name) return;
+  try { await api(`/api/gem/accounts/${id}`, json("PUT", {name: t, tabs: a.tabs.join("\n")}));   // giữ nguyên các link tab
+        loadAccounts(); loadGem(); toast("Đã đổi tên"); }
   catch (e) { toast(e.message); }
 }
 async function changeTarget(id) {
@@ -1299,7 +1549,78 @@ $("#autoOcr").addEventListener("change", () => {
 });
 $("#ocrAll").onclick = () => videos.forEach(v => { v.edited = false; queueOcr(v, true); });
 
-async function loadSettings() { $("#headless").checked = (await api("/api/settings")).headless; }
+async function loadSettings() { $("#headless").checked = (await api("/api/settings")).headless; loadTiktokShop(); }
+let SHOP = null;
+function renderShop() {
+  const d = SHOP, files = d.outro_files;
+  // ô ở tab Đăng video luôn khớp với tab Cài đặt
+  $("#upOutroOn").checked = $("#ttOutroOn").checked = d.outro_enabled;
+  $("#upProductOn").checked = $("#ttProductOn").checked = d.product_enabled;
+  $("#ttOutroCount").textContent = `(${files.length} video)`;
+  const row = (k, s, i) => {
+    const opts = [`<option value="">— chưa chọn video —</option>`].concat(
+      [...new Set([...files, s.video].filter(Boolean))].map(f => `<option ${f === s.video ? "selected" : ""}>${esc(f)}</option>`));
+    return `<tr data-ch="${esc(k)}">
+      <td style="padding:3px 6px 3px 0">${i + 1}.</td>
+      <td><select data-f="video" style="max-width:260px">${opts.join("")}</select></td>
+      <td><input data-f="tiktok" value="${esc(s.tiktok)}" placeholder="Product ID TikTok" style="width:170px"></td>
+      <td><input data-f="link" value="${esc(s.link)}" placeholder="Bình luận / link Facebook" style="width:330px"></td>
+      <td><button data-k="${esc(k)}" onclick="shopDel(this.dataset.k, ${i})" title="Xoá bộ này">✕</button></td></tr>`;
+  };
+  $("#ttSets").innerHTML = d.channels.length ? d.channels.map(c => {
+    const sets = d.sets[c.key] || [];
+    const on = !(d.outro_off || []).includes(c.key);
+    const prodOn = !(d.product_off || []).includes(c.key);
+    const prodBox = c.platforms.includes("tiktok") ? `
+      <label style="margin-left:12px${d.product_enabled ? "" : ";opacity:.5"}" title="${d.product_enabled ? "" : "Đang tắt gắn giỏ hàng TikTok cho tất cả kênh"}">
+        <input type="checkbox" data-k="${esc(c.key)}" ${prodOn ? "checked" : ""} onchange="shopToggleChan(this.dataset.k, this.checked, 'product')"> Gắn giỏ TikTok</label>` : "";
+    return `<div style="margin:12px 0 4px"><b>${esc(c.key)}</b> <span class="muted">(${c.platforms.map(p => PLATFORMS[p] || p).join(", ")})</span>
+      <label style="margin-left:12px${d.outro_enabled ? "" : ";opacity:.5"}" title="${d.outro_enabled ? "" : "Đang tắt nối video cho tất cả kênh"}">
+        <input type="checkbox" data-k="${esc(c.key)}" ${on ? "checked" : ""} onchange="shopToggleChan(this.dataset.k, this.checked, 'outro')"> Nối video mẫu</label>${prodBox}</div>
+      <table>${sets.map((s, i) => row(c.key, s, i)).join("")}</table>
+      <button data-k="${esc(c.key)}" onclick="shopAdd(this.dataset.k)">+ Thêm bộ</button>`;
+  }).join("") : `<div class="muted">Chưa có kênh TikTok / Facebook nào</div>`;
+}
+function shopCollect() {
+  const sets = {};
+  document.querySelectorAll("#ttSets tr[data-ch]").forEach(tr => {
+    const s = {}; tr.querySelectorAll("[data-f]").forEach(el => s[el.dataset.f] = el.value.trim());
+    (sets[tr.dataset.ch] ||= []).push(s);
+  });
+  SHOP.sets = sets;
+}
+function shopToggleChan(k, on, what) {   // what: "outro" (nối video mẫu) | "product" (gắn giỏ TikTok)
+  const field = what + "_off", prev = SHOP[field] || [], off = new Set(prev);
+  on ? off.delete(k) : off.add(k);
+  SHOP[field] = [...off];
+  saveTiktokShop(true, what).then(ok => { if (!ok) { SHOP[field] = prev; renderShop(); } });
+}
+function shopAdd(k) { shopCollect(); (SHOP.sets[k] ||= []).push({video: "", tiktok: "", link: ""}); renderShop(); }
+function shopDel(k, i) { shopCollect(); SHOP.sets[k].splice(i, 1); renderShop(); }
+async function loadTiktokShop() {
+  SHOP = await api("/api/tiktok_shop");
+  $("#ttOutroFolder").value = SHOP.outro_folder;
+  renderShop();
+}
+async function saveTiktokShop(quiet, toggled) {   // toggled: "outro" | "product" khi vừa bấm công tắc
+  shopCollect();
+  try {
+    SHOP = await api("/api/tiktok_shop", json("PUT", {outro_enabled: $("#ttOutroOn").checked, outro_folder: $("#ttOutroFolder").value,
+                                                      outro_off: SHOP.outro_off || [],
+                                                      product_enabled: $("#ttProductOn").checked, product_off: SHOP.product_off || [],
+                                                      sets: SHOP.sets}));
+    renderShop();
+    const msg = (name, on, off) => "Đã lưu: " + name + (on ? " BẬT" + (off.length ? ` (tắt ở ${off.length} kênh)` : "") : " TẮT");
+    if (toggled === "product") toast(msg("gắn giỏ hàng TikTok", SHOP.product_enabled, SHOP.product_off));
+    else if (toggled) toast(msg("nối video mẫu", SHOP.outro_enabled, SHOP.outro_off));
+    else if (!quiet) toast("Đã lưu bộ sản phẩm");
+    return true;
+  } catch (e) {
+    toast(e.message);
+    if (toggled) renderShop();   // lưu lỗi -> trả các ô về trạng thái cũ
+    return false;
+  }
+}
 async function saveSettings() { await api("/api/settings", json("PUT", {headless: $("#headless").checked})); toast("Đã lưu"); }
 
 // ---------- Lịch ----------
@@ -1680,7 +2001,11 @@ const GST = {pending: "Chờ nạp", running: "Đang nạp…", done: "Đã nạ
 const GACC_ST = {ok: ["success", "Sẵn sàng"], limit: ["pending", "Hết lượt"], login: ["failed", "Chưa đăng nhập"], off: ["cancelled", "Đã tắt"]};
 async function loadGem() {
   [GACCS, GTASKS] = await Promise.all([api("/api/gem/accounts"), api("/api/gem/tasks")]);
-  if (GPICK === null) GPICK = new Set(GACCS.filter(a => a.status !== "off").map(a => a.id));
+  if (GPICK === null) {   // nhớ lựa chọn bật/tắt tài khoản qua các lần tải lại trang / khởi động lại tool
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("gemPickOff") || "null"); } catch (e) {}
+    GPICK = new Set(GACCS.filter(a => a.status !== "off" && !(saved || []).includes(a.id)).map(a => a.id));
+  }
   const run = GTASKS.filter(t => t.status === "pending" || t.status === "running").length;
   $("#gcount").style.display = run ? "" : "none"; $("#gcount").textContent = run;
   renderGem();
@@ -1697,19 +2022,19 @@ function renderGem() {
         <span class="txt muted" title="${esc(x ? x.name : "")}">${w ? "Gemini đang làm: " + esc(w) : x ? TS[x.status] + ": " + esc(x.name) : "chưa nạp"}</span>${(a.queue || {})[i] ? `<span class="st pending" style="white-space:nowrap">+${a.queue[i]} chờ</span>` : ""}</div>`;
     }).join("") : `<span class="st failed">Chưa có tab — bấm Mở Chrome hoặc ✎</span>`;
     const until = a.status === "limit" && a.resume_at ? `<div class="muted">tự chạy lại ${fmt(a.resume_at)}</div>` : "";
-    return `<tr><td><b>${esc(a.name)}</b></td><td><div class="gem-tabs">${tabs}</div></td>
-      <td style="min-width:130px">${c.done || 0}/${total} đã nạp${c.pending ? ` · ${c.pending} chờ` : ""}${c.failed ? ` · <span class="st failed">${c.failed} lỗi</span>` : ""}
+    return `<tr><td><b>${esc(a.name)}</b>${a.email ? `<div class="muted">📧 ${esc(a.email)}</div>` : ""}</td><td><div class="gem-tabs">${tabs}</div></td>
+      <td>${c.done || 0}/${total} đã nạp${c.pending ? ` · ${c.pending} chờ` : ""}${c.failed ? ` · <span class="st failed">${c.failed} lỗi</span>` : ""}
         <div class="gem-bar"><i style="width:${total ? Math.round(100 * (c.done || 0) / total) : 0}%"></i></div></td>
-      <td><span class="st ${cls}">${lbl}</span>${a.login_open ? `<div class="st running">🖥 Cửa sổ đăng nhập đang mở — đóng lại để tool nạp video</div>` : a.chrome_open ? `<div class="muted">🖥 Chrome đang mở để xem</div>` : ""}${until}${a.note ? `<div class="muted" style="max-width:220px">${esc(a.note)}</div>` : ""}</td>
-      <td style="white-space:nowrap"><button class="btn sm" onclick="gemLogin(${a.id})">Mở Chrome</button>
+      <td><span class="st ${cls}">${lbl}</span>${a.login_open ? `<div class="st running">🖥 Cửa sổ đăng nhập đang mở — đóng lại để tool nạp video</div>` : a.chrome_open ? `<div class="muted">🖥 Chrome đang mở để xem</div>` : ""}${until}${a.note ? `<div class="muted gem-note" title="${esc(a.note)}">${esc(a.note)}</div>` : ""}</td>
+      <td><div class="gem-acts"><button class="btn sm" onclick="gemLogin(${a.id})">Mở Chrome</button>
         <button class="btn sm" onclick="gemRefresh(${a.id})" title="Mở các cuộc trò chuyện Gemini mới + dán câu lệnh thiết lập">🆕 Làm mới tab</button>
         <button class="btn sm" onclick="gemEdit(${a.id})" title="Sửa tên / link tab">✎</button>
         ${a.status === "ok" ? `<button class="btn sm" onclick="gemAct(${a.id},'off')">Tắt</button>` : `<button class="btn sm primary" onclick="gemAct(${a.id},'resume')">▶ Tiếp tục</button>`}
-        <button class="btn sm danger" onclick="gemDel(${a.id})">Xoá</button></td></tr>`;
+        <button class="btn sm danger" onclick="gemDel(${a.id})">Xoá</button></div></td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">Chưa có tài khoản Gemini.</td></tr>`;
 
-  $("#gPick").innerHTML = GACCS.map(a => `<label class="acc-pick"><input type="checkbox" ${GPICK.has(a.id) ? "checked" : ""} onchange="gemPickToggle(${a.id}, this.checked)">
-    ${esc(a.name)} <span class="muted">(${a.tabs.length} tab${a.status !== "ok" ? " · " + (GACC_ST[a.status] || [0, a.status])[1] : ""})</span></label>`).join("")
+  $("#gPick").innerHTML = GACCS.map(a => `<label class="acc-pick switch gsw ${GPICK.has(a.id) ? "on" : ""}"><input type="checkbox" ${GPICK.has(a.id) ? "checked" : ""} onchange="this.parentElement.classList.toggle('on', this.checked); gemPickToggle(${a.id}, this.checked)"><span class="sw"></span>
+    ${esc(a.name)} <span class="muted" style="font-weight:400">(${a.tabs.length} tab${a.status !== "ok" ? " · " + (GACC_ST[a.status] || [0, a.status])[1] : ""})</span></label>`).join("")
     || `<span class="muted">Thêm tài khoản Gemini ở trên trước.</span>`;
   gemPlan();
 
@@ -1732,7 +2057,11 @@ function renderGem() {
       ${t.status === "done" || t.status === "failed" ? `<button class="btn sm" onclick="gemTask(${t.id},'hide')" title="Ẩn dòng (vẫn nhớ là đã gửi)">Ẩn</button>` : ""}</td></tr>`).join("")
     || `<tr><td colspan="6" class="muted">Chưa có video.</td></tr>`;
 }
-function gemPickToggle(id, on) { on ? GPICK.add(id) : GPICK.delete(id); gemPlan(); }
+function gemPickToggle(id, on) {
+  on ? GPICK.add(id) : GPICK.delete(id);
+  try { localStorage.setItem("gemPickOff", JSON.stringify(GACCS.map(a => a.id).filter(x => !GPICK.has(x)))); } catch (e) {}
+  gemPlan();
+}
 function gemPlan() {
   const ids = GACCS.filter(a => GPICK.has(a.id));
   const fresh = GSCAN.filter(f => !f.sent && !f.dup_of).length;
@@ -1892,6 +2221,7 @@ function dyPick(mode) {
   if (mode === "all") items.forEach(i => DY.sel.add(i.aweme_id));
   if (mode === "new") items.filter(i => !i.downloaded).forEach(i => DY.sel.add(i.aweme_id));
   if (mode === "fresh") items.filter(i => i.is_new).forEach(i => DY.sel.add(i.aweme_id));
+  DY.pick = mode === "none" ? "" : mode;
   dyRender();
 }
 const DY_ST = {wait: ["pending", "Chờ tải"], run: ["running", "Đang tải"], done: ["success", "Đã tải ✓"], fail: ["failed", "Lỗi"], skip: ["success", "Đã có ✓"]};
@@ -1918,7 +2248,9 @@ function dyRender() {
     const safe = nick.replace(/#\S+/g, "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || s.sec_uid || "kenh";
     $("#dyFolder").value = (s.root || "").replace(/[\\/]+$/, "") + "\\" + safe; DY.nick = nick;
   }
-  const di = d.items || {};
+  // Lượt tải đã dừng/xong thì video còn "chờ" không còn trong hàng nữa → bỏ, hiện trạng thái thật (Đã tải / Chưa tải)
+  document.querySelectorAll("[data-pick]").forEach(b => b.classList.toggle("primary", b.dataset.pick === DY.pick));
+  const di = running ? (d.items || {}) : Object.fromEntries(Object.entries(d.items || {}).filter(([, x]) => x.st !== "wait"));
   const hide = $("#dyHideDone").checked;
   const isDone = (i) => { const x = di[i.aweme_id]; return !!(i.downloaded || (x && (x.st === "done" || x.st === "skip"))); };
   // ---- gom nhóm: phim bộ / video lẻ / bài ảnh
@@ -1977,11 +2309,11 @@ function dyRender() {
   };
   $("#dyBody").innerHTML = secs.map(sec => head(sec) + sec.items.map(row).join("")).join("");
   $("#dyBody").querySelectorAll("input[data-dy]").forEach(c => c.onchange = () => {
-    c.checked ? DY.sel.add(c.dataset.dy) : DY.sel.delete(c.dataset.dy); dyRender();
+    c.checked ? DY.sel.add(c.dataset.dy) : DY.sel.delete(c.dataset.dy); DY.pick = ""; dyRender();
   });
   $("#dyBody").querySelectorAll("input[data-dygrp]").forEach(c => c.onchange = () => {
     const k = c.dataset.dygrp, arr = k === "__single" ? singles : (gmap.get(k) || {items: []}).items;
-    arr.forEach(i => c.checked ? DY.sel.add(i.aweme_id) : DY.sel.delete(i.aweme_id)); dyRender();
+    arr.forEach(i => c.checked ? DY.sel.add(i.aweme_id) : DY.sel.delete(i.aweme_id)); DY.pick = ""; dyRender();
   });
   $("#dyBody").querySelectorAll("[data-dygl]").forEach(b => b.onclick = async () => {
     const g = gmap.get(b.dataset.dygl);
@@ -2118,6 +2450,7 @@ dyPoll();
 
 async function refresh() {
   try { await loadStock(); await Promise.all([loadAccounts(), loadQueue(), loadHistory(), loadCalendar(), loadComments(), loadGem()]); } catch (e) { console.error(e); }
+  loadBrand();
 }
 let PAUSED = false;
 function showPause() {

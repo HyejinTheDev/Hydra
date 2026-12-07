@@ -9,7 +9,9 @@
 import hashlib
 import json
 import logging
+import os
 import re
+import shutil
 import threading
 import time
 import traceback
@@ -81,6 +83,35 @@ def pkey(aid) -> str:
     return f"gem_{aid}"
 
 
+_email_cache: dict = {}
+
+
+def profile_email(aid) -> str:
+    """Gmail đang đăng nhập trong Chrome profile của tài khoản Gemini."""
+    return key_email(pkey(aid))
+
+
+def key_email(key) -> str:
+    """Gmail đang đăng nhập trong Chrome profile `key` (Chrome tự ghi vào Default/Preferences).
+    Dùng chung cho profile Gemini (gem_N) và nhóm Chrome đăng video (g_...)."""
+    from .config import PROFILES_DIR
+    f = PROFILES_DIR / key / "Default" / "Preferences"
+    try:
+        mt = f.stat().st_mtime
+    except OSError:
+        return ""
+    hit = _email_cache.get(key)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        info = json.loads(f.read_text(encoding="utf-8")).get("account_info") or []
+        email = ", ".join(a["email"] for a in info if a.get("email"))
+    except Exception:
+        email = hit[1] if hit else ""
+    _email_cache[key] = (mt, email)
+    return email
+
+
 def setting(k, default=""):
     return db.get_setting("gem_" + k, default)
 
@@ -112,14 +143,16 @@ STOP = 'button[aria-label*="Dừng" i], button[aria-label*="Ngừng" i], button[
 HAS_VIDEO = ('video, video-player, generated-file, '
              'button[aria-label*="Download video" i], button[aria-label*="Tải video" i], '
              'a[download*=".mp4" i]')
-RESP_BUSY = ('.thinking-header:not(.done), [data-test-id="status-footer"]:not(.status-done), '
+# status-footer: status-done = xong; status-cancelled (Stopped) / failed / error = đã dừng -> đều KHÔNG còn bận
+RESP_BUSY = ('.thinking-header:not(.done), [data-test-id="status-footer"]:not(.status-done):not(.status-cancelled)'
+             ':not(.status-failed):not(.status-error):not(.status-stopped), '
              '[aria-busy="true"], mat-spinner, mat-progress-spinner')
 RESP_DONE = 'thumb-up-button button, copy-button button'
 UPLOAD_MENU = ('simplified-input-menu button, uploader button, '
                'button[aria-label*="tải tệp" i], button[aria-label*="tải lên" i], button[aria-label*="upload" i], '
                'button[aria-label*="thêm tệp" i], button[aria-label*="add file" i], '
                'button[aria-label*="Mở trình đơn" i], button[aria-label*="open upload" i]')
-UPLOAD_ITEM_TXT = re.compile(r"(Tải tệp lên|Tải lên tệp|Upload files?)", re.I)
+UPLOAD_ITEM_TXT = re.compile(r"(Tải tệp lên|Tải lên tệp|Upload files?|\bFiles\b|^\s*Tệp( tin)?\s*$)", re.I)   # menu mới (11/2026): Files / Drive / More uploads
 AGREE = re.compile(r"^\s*(Đồng ý|Tôi đồng ý|Agree|I agree|Đã hiểu|Got it)\s*$", re.I)
 RESP = "model-response"
 LIMIT_RX = re.compile(
@@ -132,6 +165,49 @@ def _agree(page):
         if not try_click(page.get_by_role("button", name=AGREE), 1200):
             break
         page.wait_for_timeout(800)
+
+
+# Gemini hỏi "Bạn có chắc chắn muốn tiếp tục…? Chạy lệnh — Đừng cho phép / Cho phép" trước khi chạy code
+ALLOW = re.compile(r"^\s*(Luôn cho phép|Always allow|Cho phép|Allow)\s*$", re.I)
+ALLOW_ASK = re.compile(r"(muốn tiếp tục thực hiện hành động|Chạy lệnh|không an toàn|want to continue|Run command|potentially unsafe)", re.I)
+
+
+# Gemini báo ổ đĩa tạm (sandbox) của cuộc trò chuyện đã đầy -> phải sang cuộc trò chuyện mới
+# (chỉ bắt câu báo LỖI đã xảy ra — prompt mới khiến Gemini hay nói "dọn ổ đĩa để tránh đầy", không được bắt nhầm)
+SANDBOX_FULL = re.compile(r"(đã hết dung lượng|đã đầy(?! đủ)|đầy\s*100\s*%|File sync error|lỗi đồng bộ file|"
+                          r"storage limitation|out of (disk|storage) space|disk is full|no space left on device)", re.I)
+
+
+class TabBusy(Exception):
+    """Tab Gemini còn đang làm video trước -> để video này chờ, làm tab khác trước."""
+
+
+def _allow_actions(page) -> int:
+    """Tự bấm "Cho phép" khi Gemini hỏi xác nhận chạy lệnh. Trả về số lần đã bấm."""
+    n = 0
+    for _ in range(5):
+        try:
+            if not ALLOW_ASK.search(page.locator("body").inner_text(timeout=3000)[-6000:]):
+                return n
+            btns = [b for b in page.get_by_role("button", name=ALLOW).all() if b.is_visible()]
+        except Exception:
+            return n
+        if not btns:
+            return n
+        # ưu tiên "Luôn cho phép" nếu có, rồi tới nút nằm thấp nhất (hộp thoại mới nhất)
+        btns.sort(key=lambda b: (not re.search(r"Luôn|Always", b.inner_text() or "", re.I), -((b.bounding_box() or {}).get("y", 0))))
+        try:
+            btns[0].click(timeout=4000)
+            n += 1
+            log.info("Gemini: tự bấm '%s' cho yêu cầu chạy lệnh", (btns[0].inner_text() or "").strip())
+        except Exception:
+            try:
+                btns[0].click(timeout=3000, force=True)
+                n += 1
+            except Exception:
+                return n
+        page.wait_for_timeout(1200)
+    return n
 
 
 def _upload_button(page):
@@ -238,7 +314,10 @@ def _attach_once(page, path: str):
         pass
     _agree(page)
     # mục "Upload files / Tải tệp lên" trong menu (tên có thể dính chữ của biểu tượng -> lọc theo chữ hiển thị)
-    item = page.locator('[role="menuitem"], [role="menu"] button, mat-action-list button, button').filter(has_text=UPLOAD_ITEM_TXT)
+    # ưu tiên mục trong menu vừa bật ra (lớp overlay), tránh bấm nhầm nút "Files" ở chỗ khác trên trang
+    item = page.locator('.cdk-overlay-container [role="menuitem"], .cdk-overlay-container button').filter(has_text=UPLOAD_ITEM_TXT)
+    if not item.count():
+        item = page.locator('[role="menuitem"], [role="menu"] button, mat-action-list button, button').filter(has_text=UPLOAD_ITEM_TXT)
     for attempt in range(2):
         try:
             with page.expect_file_chooser(timeout=10_000) as fc:
@@ -278,17 +357,101 @@ def ensure_model(page, model: str):
     if want.search(cur()):
         return
     for _ in range(2):
+        _close_overlays(page)
         btn.click()
-        opt = page.get_by_role("menuitemradio").filter(has_text=want)
-        try:
-            opt.first.click(timeout=8000)
-        except PWTimeout:
-            page.keyboard.press("Escape")
-            raise UploadError(f"Không thấy model {model} trong menu chọn model của Gemini")
+        page.wait_for_timeout(800)
+        # so theo chữ HIỂN THỊ (innerText): textContent dính liền "4 NeonMới" nên lọc has_text không khớp
+        opt = page.locator(MODEL_OPT)
+        if not _click_visible(opt, 8000, want):
+            # có giao diện giấu bớt model sau mục "Thêm model / More models"
+            if not (_click_visible(opt, 2000, MORE_MODELS_TXT) and (page.wait_for_timeout(800) or True)
+                    and _click_visible(opt, 4000, want)):
+                seen = _menu_texts(page)
+                page.keyboard.press("Escape")
+                raise UploadError(f"Không thấy model {model} trong menu chọn model của Gemini"
+                                  + (f" (menu đang có: {seen})" if seen else " (menu không mở/không có mục nào)"))
         page.wait_for_timeout(1500)
         if want.search(cur()):
             return
-    raise UploadError(f"Không chuyển được sang model {model}")
+    raise UploadError(f"Không chuyển được sang model {model} (nút model đang ghi: {cur().strip()[:80]})")
+
+
+TASK_MODE_TXT = re.compile(r"^\s*(Nhiệm vụ|Tasks?)\s*$", re.I)
+
+
+def _is_selected(el) -> bool:
+    return bool(el.evaluate("""e => {
+        for (let n = e, k = 0; n && k < 3; n = n.parentElement, k++) {
+            for (const a of ['aria-selected', 'aria-pressed', 'aria-checked', 'aria-current'])
+                if ((n.getAttribute(a) || '') === 'true') return true;
+            if (/(^|[-_ ])(selected|active|checked)([-_ ]|$)/i.test(n.className || '')) return true;
+        }
+        return false;
+    }"""))
+
+
+def ensure_task_mode(page):
+    """Phiên mới: chuyển từ "Cuộc trò chuyện" sang "Nhiệm vụ" (nút ngay dưới ô nhập)."""
+    loc = page.locator('button, [role="tab"], [role="radio"], [role="option"], mat-chip, mat-chip-option').filter(
+        has_text=TASK_MODE_TXT)
+    end = time.time() + 10
+    el = None
+    while time.time() < end and el is None:
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                el = loc.nth(i)
+                break
+        else:
+            page.wait_for_timeout(500)
+    if el is None:
+        raise UploadError('Không thấy nút "Nhiệm vụ" dưới ô nhập của Gemini')
+    if _is_selected(el):
+        return
+    el.click()
+    page.wait_for_timeout(1500)
+    page.locator(INPUT).first.wait_for(state="visible", timeout=15_000)
+
+
+MODEL_OPT = ('[role="menuitemradio"], [role="menuitem"], [role="option"], '
+             '.cdk-overlay-container button, .cdk-overlay-container mat-list-option')
+MORE_MODELS_TXT = re.compile(r"more models|other models|thêm (mô hình|model)|mô hình khác|model khác|xem thêm", re.I)
+
+
+def _click_visible(loc, timeout: int, text=None) -> bool:
+    """Bấm phần tử ĐANG HIỆN đầu tiên khớp locator (+ chữ hiển thị khớp regex `text`)."""
+    end = time.time() + timeout / 1000
+    while time.time() < end:
+        try:
+            vis = [loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()
+                   and (text is None or text.search(loc.nth(i).inner_text(timeout=1000) or ""))]
+        except Exception:
+            vis = []
+        for el in vis:
+            # bấm thường -> bấm cưỡng bức (bị lớp khác che) -> bấm bằng JS
+            for how in (lambda: el.click(timeout=2500), lambda: el.click(force=True, timeout=2500),
+                        lambda: el.evaluate("e => e.click()")):
+                try:
+                    how()
+                    return True
+                except Exception as e:
+                    log.warning("Gemini: bấm mục menu lỗi: %s", str(e)[:200])
+        time.sleep(0.3)
+    return False
+
+
+def _menu_texts(page) -> str:
+    try:
+        items = page.locator(MODEL_OPT)
+        out = []
+        for i in range(min(items.count(), 20)):
+            el = items.nth(i)
+            if el.is_visible():
+                t = " ".join((el.inner_text(timeout=1000) or "").split())
+                if t and t not in out:
+                    out.append(t[:40])
+        return " | ".join(out)
+    except Exception:
+        return ""
 
 
 def _last_reply(page) -> str:
@@ -300,6 +463,40 @@ def _last_reply(page) -> str:
         return re.sub(r"\n{3,}", "\n\n", r.nth(n - 1).inner_text(timeout=5000)).strip()
     except Exception:
         return ""
+
+
+UPLOAD_DIR = SHOTS_DIR.parent / "gem_upload"
+
+
+def _safe_upload_path(path: str) -> str:
+    """Tên file có chữ Hán / dấu câu kiểu Trung (，！？) làm Gemini lỗi "File sync error: failed to write a file to the
+    sandbox filesystem" -> gửi bản liên kết cứng (không tốn thêm ổ đĩa) với tên chỉ gồm chữ không dấu/số,
+    giữ ngày + mã video để còn đối chiếu với file gốc."""
+    src = Path(path)
+    if re.fullmatch(r"[A-Za-z0-9._ -]+", src.name):
+        return path
+    stem = re.sub(r"[^A-Za-z0-9-]+", "_", src.stem)
+    stem = re.sub(r"_+", "_", stem).strip("_") or "video"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    for old in UPLOAD_DIR.iterdir():   # dọn bản tạm cũ hơn 2 ngày
+        try:
+            if time.time() - old.stat().st_mtime > 2 * 86400:
+                old.unlink()
+        except Exception:
+            pass
+    dst = UPLOAD_DIR / f"{stem}{src.suffix.lower() or '.mp4'}"
+    try:
+        if dst.exists() and dst.stat().st_size != src.stat().st_size:
+            dst.unlink()
+        if not dst.exists():
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        return str(dst)
+    except Exception:
+        log.exception("Không tạo được bản tên an toàn cho %s — gửi file gốc", src.name)
+        return path
 
 
 def submit(page, url: str, path: str, prompt: str) -> int:
@@ -314,15 +511,34 @@ def submit(page, url: str, path: str, prompt: str) -> int:
         raise UploadError("LOGIN")
     page.wait_for_timeout(2000)   # chờ tải hết lịch sử trò chuyện
     _agree(page)
-    deadline = time.time() + float(setting("max_wait", "40") or 40) * 60
-    while _response_busy(page, page.locator(RESP).last if page.locator(RESP).count() else None):   # Gemini còn đang làm video trước
-        if time.time() > deadline:
-            raise UploadError("Gemini vẫn đang làm video trước quá lâu — chưa gửi video mới")
-        page.wait_for_timeout(5000)
+    _allow_actions(page)
+    # Gemini còn đang làm video trước -> không đứng chờ lâu (chặn các tab khác), báo để làm tab khác trước.
+    # Trang vừa tải lại thường hiện vòng xoay vài chục giây dù đã xong -> phải "rảnh" liên tục ~6 giây mới tính là rảnh.
+    end, idle_since = time.time() + 75, None
+    while True:
+        if _response_busy(page, page.locator(RESP).last if page.locator(RESP).count() else None):
+            idle_since = None
+            if time.time() > end:
+                try:   # ghi lại dấu hiệu "bận" nào đang khớp để chẩn đoán
+                    last = page.locator(RESP).last if page.locator(RESP).count() else None
+                    hits = [s.strip() for s in (STOP + "," + RESP_BUSY).split(",") if s.strip() and
+                            (page.locator(s.strip()) if s.strip().startswith("button") else (last or page).locator(s.strip())).count()]
+                    html = [page.locator(s).first.evaluate("e => e.outerHTML.slice(0, 300)") for s in hits[:3]]
+                    page.screenshot(path=str(SHOTS_DIR / f"busy_{int(time.time())}.png"))
+                    log.info("Tab bận do: %s | %s", hits, html)
+                except Exception as e:
+                    log.info("Tab bận (không chẩn đoán được: %s)", e)
+                raise TabBusy()
+            _allow_actions(page)
+        elif idle_since is None:
+            idle_since = time.time()
+        elif time.time() - idle_since >= 6:
+            break
+        page.wait_for_timeout(2000)
     ensure_model(page, setting("model", "Neon"))
     before_q = page.locator("user-query").count()
     before = page.locator(RESP).count()
-    _attach(page, path)
+    _attach(page, _safe_upload_path(path))
     page.wait_for_timeout(1500)
     _agree(page)
     if prompt.strip():
@@ -397,9 +613,18 @@ def _limit(aid, note):
 
 
 def _response_busy(page, last=None) -> bool:
-    stop = page.locator(STOP)
-    if stop.count() and stop.first.is_visible():
-        return True
+    # Chỉ tính nút Dừng ĐANG HIỆN trong ô nhập tin nhắn (chỗ nút Gửi). Trên trang còn nút khác có nhãn chứa "Dừng"
+    # (nút có huy hiệu ở thanh bên/đầu trang) -> trước đây bị tưởng nhầm là Gemini đang làm, tab kẹt "bận" mãi.
+    try:
+        if page.evaluate("""(sel) => [...document.querySelectorAll(sel)].some(b => {
+                if (b.closest('.mat-badge') || b.classList.contains('mat-badge')) return false;
+                if (!b.closest('input-container, .input-area-container, .input-area, fieldset, .text-input-field, input-area-v2')) return false;
+                const r = b.getBoundingClientRect(), st = getComputedStyle(b);
+                return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+            })""", STOP):
+            return True
+    except Exception:
+        pass
     if last is not None and last.locator(RESP_BUSY).count():
         return True
     return False
@@ -544,6 +769,9 @@ def run_account(aid):
 
                 watch: dict[int, dict] = {}   # tab -> Gemini đang làm video nào
                 _watching[aid] = {}
+                full_tabs: set[int] = set()   # tab báo đầy ổ đĩa sandbox, cần mở cuộc trò chuyện mới
+                renewed: dict[int, int] = {}  # task -> số lần đã nạp lại vì đầy ổ đĩa (tối đa 2, tránh lặp mãi)
+                account_full = [False]        # ổ đĩa đầy cấp tài khoản -> thoát, không chạy tài khoản này nữa
 
                 def check_watch():
                     for i, w in list(watch.items()):
@@ -552,6 +780,7 @@ def run_account(aid):
                             watch.pop(i)
                             continue
                         try:
+                            _allow_actions(page)
                             res = gemini_finished(page, w)
                         except Exception:
                             res = None
@@ -561,12 +790,37 @@ def run_account(aid):
                             continue
                         watch.pop(i)
                         _watching[aid].pop(i, None)
+                        log.info("Gemini tk %s tab %s: xong (%s)%s", aid, i + 1, res, " — thiết lập/chờ tab rảnh" if w.get("setup") else f" — task #{w['tid']}")
                         if res == "video":
                             db.execute("UPDATE gem_tasks SET error=NULL WHERE id=?", (w["tid"],))
                             queued = db.row("SELECT 1 FROM gem_tasks WHERE account_id=? AND tab_idx=? AND status='pending'", (aid, i))
                             if not queued and setting("auto_next", "1") == "1" and setting("paused", "0") != "1":
                                 if next_video(aid, i):
                                     log.info("Gemini tk %s tab %s: xong video, tự nạp video tiếp theo", aid, i + 1)
+                        elif not w.get("setup") and res == "text" and SANDBOX_FULL.search(_last_reply(page)) \
+                                and renewed.get(w["tid"], 0) < 2:
+                            # ổ đĩa tạm của cuộc trò chuyện đầy -> trả video về hàng chờ của tab, mở cuộc trò chuyện mới rồi nạp lại
+                            renewed[w["tid"]] = renewed.get(w["tid"], 0) + 1
+                            said = _last_reply(page)[:600].replace("\n", " ")
+                            # lần đầy trước của tài khoản này (lưu trong DB, khởi động lại không mất)
+                            last_full = float(db.get_setting(f"gem_full_at_{aid}", "0") or 0)
+                            db.set_setting(f"gem_full_at_{aid}", str(time.time()))
+                            if time.time() - last_full < 30 * 60:
+                                # đầy lần 2 trong 30 phút (kể cả ở phiên mới) -> ổ đĩa đầy ở cấp TÀI KHOẢN: mở phiên mới vô ích.
+                                # Cho tài khoản nghỉ, chuyển video chờ sang tài khoản khác, dừng chạy tài khoản này.
+                                db.execute("UPDATE gem_tasks SET status='pending', started_at=NULL, finished_at=NULL, chat_url=NULL, "
+                                           "error=? WHERE id=?", ("♻ Tài khoản đầy ổ đĩa Gemini — chuyển sang tài khoản khác", w["tid"]))
+                                _limit(aid, "⛔ Ổ đĩa Gemini của tài khoản đầy (phiên mới cũng lỗi) — tạm nghỉ")
+                                moved = rebalance()
+                                log.info("Gemini tk %s: ổ đĩa đầy cấp tài khoản — tạm nghỉ, chuyển %s video sang tk khác | Gemini nói: %s",
+                                         aid, moved, said)
+                                account_full[0] = True
+                                return
+                            db.execute("UPDATE gem_tasks SET status='pending', started_at=NULL, finished_at=NULL, chat_url=NULL, "
+                                       "error=? WHERE id=?", ("♻ Ổ đĩa Gemini đầy — tự mở cuộc trò chuyện mới rồi nạp lại", w["tid"]))
+                            full_tabs.add(i)
+                            log.info("Gemini tk %s tab %s: ổ đĩa sandbox đầy — mở phiên mới, nạp lại #%s | Gemini nói: %s",
+                                     aid, i + 1, w["tid"], said)
                         elif not w.get("setup"):
                             auto = setting("auto_next", "1") == "1"
                             tail = " — tab này dừng tự nạp, vào kiểm tra" if auto else " — vào kiểm tra"
@@ -596,6 +850,49 @@ def run_account(aid):
                 def want_refresh():
                     return db.row("SELECT 1 FROM gem_accounts WHERE id=? AND refresh=1 AND status='ok'", (aid,))
 
+                def open_new_chat(i, setup) -> str:
+                    """Mở 1 cuộc trò chuyện MỚI ở tab i, gửi câu lệnh thiết lập, trả về link."""
+                    watch.pop(i, None)
+                    _watching[aid].pop(i, None)
+                    page = tab(i)
+                    page.bring_to_front()
+                    page.goto(GEM_HOME, wait_until="domcontentloaded")
+                    page.wait_for_timeout(4000)
+                    if "accounts.google.com" in page.url:
+                        raise UploadError("LOGIN")
+                    page.locator(INPUT).first.wait_for(state="visible", timeout=30_000)
+                    _agree(page)
+                    ensure_task_mode(page)
+                    ensure_model(page, setting("model", "Neon"))
+                    type_text(page, page.locator(INPUT).first, setup, clear=True)
+                    wait_enabled(page.locator(SEND), 60, "nút gửi của Gemini").click()
+                    page.wait_for_url(re.compile(r"/app/[0-9a-f]{6,}"), timeout=90_000)
+                    u = clean_tab(page.url)
+                    if not u:
+                        raise UploadError("Gemini không tạo cuộc trò chuyện mới")
+                    # chờ Gemini trả lời xong câu lệnh thiết lập rồi mới nạp video vào tab này
+                    watch[i] = {"tid": None, "before": 0, "at": time.time(), "setup": True}
+                    _watching[aid][i] = "(đang thiết lập phiên mới)"
+                    log.info("Gemini tk %s: mở phiên mới tab %s -> %s", aid, i + 1, u)
+                    return u
+
+                def renew_full_tabs():
+                    """Tab có ổ đĩa sandbox đầy -> mở cuộc trò chuyện mới cho đúng tab đó, video đã trả về hàng chờ."""
+                    setup = setting("setup_prompt").strip()
+                    while full_tabs and setup:
+                        i = full_tabs.pop()
+                        try:
+                            u = open_new_chat(i, setup)
+                            while len(urls) <= i:
+                                urls.append(u)
+                            urls[i] = u
+                            db.execute("UPDATE gem_accounts SET tabs=?, note=? WHERE id=?", (json.dumps(urls),
+                                       f"♻ Tab {i + 1} đầy ổ đĩa — đã mở phiên mới lúc {datetime.now():%H:%M %d/%m}", aid))
+                        except Exception as e:
+                            log.error("Gemini tk %s: không mở được phiên mới cho tab %s: %s", aid, i + 1, e)
+                            db.execute("UPDATE gem_accounts SET note=? WHERE id=?",
+                                       (f"⚠ Tab {i + 1} đầy ổ đĩa, mở phiên mới lỗi — bấm 🆕 Phiên mới", aid))
+
                 def do_refresh():
                     """Làm mới tab: mở N cuộc trò chuyện MỚI, dán câu lệnh thiết lập, gửi, lưu link làm tab của tài khoản."""
                     setup = setting("setup_prompt").strip()
@@ -607,28 +904,7 @@ def run_account(aid):
                     new = []
                     try:
                         for i in range(n):
-                            watch.pop(i, None)
-                            _watching[aid].pop(i, None)
-                            page = tab(i)
-                            page.bring_to_front()
-                            page.goto(GEM_HOME, wait_until="domcontentloaded")
-                            page.wait_for_timeout(4000)
-                            if "accounts.google.com" in page.url:
-                                raise UploadError("LOGIN")
-                            page.locator(INPUT).first.wait_for(state="visible", timeout=30_000)
-                            _agree(page)
-                            ensure_model(page, setting("model", "Neon"))
-                            type_text(page, page.locator(INPUT).first, setup, clear=True)
-                            wait_enabled(page.locator(SEND), 60, "nút gửi của Gemini").click()
-                            page.wait_for_url(re.compile(r"/app/[0-9a-f]{6,}"), timeout=90_000)
-                            u = clean_tab(page.url)
-                            if not u:
-                                raise UploadError("Gemini không tạo cuộc trò chuyện mới")
-                            new.append(u)
-                            # chờ Gemini trả lời xong câu lệnh thiết lập rồi mới nạp video vào tab này
-                            watch[i] = {"tid": None, "before": 0, "at": time.time(), "setup": True}
-                            _watching[aid][i] = "(đang thiết lập phiên mới)"
-                            log.info("Gemini tk %s: mở phiên mới tab %s -> %s", aid, i + 1, u)
+                            new.append(open_new_chat(i, setup))
                             _stop.wait(gap)
                         urls[:] = new
                         db.execute("UPDATE gem_accounts SET tabs=?, refresh=0, note=? WHERE id=?",
@@ -651,6 +927,9 @@ def run_account(aid):
 
                 while not _stop.is_set():
                     check_watch()
+                    if account_full[0]:
+                        break
+                    renew_full_tabs()
                     cur = db.row("SELECT tabs FROM gem_accounts WHERE id=?", (aid,))
                     if cur and tabs_of(cur) and tabs_of(cur) != urls:   # người dùng vừa sửa link tab (nút ✎) -> dùng ngay
                         for i, u in enumerate(tabs_of(cur)):
@@ -688,7 +967,7 @@ def run_account(aid):
                                     tab(i).goto(u, wait_until="domcontentloaded")
                                 except Exception:
                                     pass
-                        while not _stop.is_set() and ctx.pages and not want_more():
+                        while not _stop.is_set() and ctx.pages and not want_more() and not account_full[0]:
                             pump(ctx, dl, 3)
                             check_watch()
                         _idle.discard(aid)
@@ -719,6 +998,17 @@ def run_account(aid):
                         fails = 0
                         watch[i] = {"tid": t["id"], "before": before, "at": time.time()}
                         _watching[aid][i] = Path(t["video_path"]).name
+                    except TabBusy:
+                        # tab này Gemini còn làm video trước: trả video về hàng chờ của tab, theo dõi tới khi xong rồi nạp
+                        db.execute("UPDATE gem_tasks SET status='pending', started_at=NULL, error=NULL WHERE id=?", (t["id"],))
+                        try:
+                            nresp = page.locator(RESP).count()
+                        except Exception:
+                            nresp = 1
+                        watch[i] = {"tid": None, "before": max(0, nresp - 1), "at": time.time(), "setup": True}
+                        _watching[aid][i] = "(Gemini còn làm video trước)"
+                        log.info("Gemini tk %s tab %s đang bận — nạp tab khác trước", aid, i + 1)
+                        continue
                     except Exception as e:
                         msg = str(e) if isinstance(e, UploadError) else f"{type(e).__name__}: {e}"
                         if msg == "LOGIN":

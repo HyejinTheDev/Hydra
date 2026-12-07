@@ -30,6 +30,11 @@ def upload(page, job) -> str:
             _close_tours(page)
     page.keyboard.press("Escape")  # đóng gợi ý hashtag/mention nếu có
 
+    product = (job.get("product") or "").strip()
+    if product:
+        _close_tours(page)
+        _add_product(page, product)
+
     when = job.get("schedule_at")
     if when:
         _close_tours(page)
@@ -218,3 +223,145 @@ def _set_schedule_v2(page, when, hh, mm):
     ok_d = re.search(rf"(^|\D){d}\D", got_d) and str(y) in got_d and (f"tháng {m}," in got_d or MON_EN[m - 1][:3].lower() in got_d.lower())
     if got_t != f"{hh}:{mm}" or not ok_d:
         raise UploadError(f"Không đặt được giờ hẹn TikTok (đang là {got_d} {got_t}, cần {when:%d/%m/%Y} {hh}:{mm})")
+
+
+# ---------------- Gắn giỏ hàng (Add link -> Sản phẩm) ----------------
+def _visible(loc):
+    """Phần tử cuối cùng đang hiển thị của locator (modal mới mở thường nằm cuối trang), không có -> None."""
+    try:
+        for i in range(loc.count() - 1, -1, -1):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+    except Exception:
+        pass
+    return None
+
+
+def _wait_visible(loc, timeout_s, what):
+    for _ in range(int(timeout_s * 2)):
+        el = _visible(loc)
+        if el:
+            return el
+        loc.page.wait_for_timeout(500)
+    raise UploadError(f"Gắn giỏ hàng: không thấy {what}")
+
+
+def _click_btn(page, *names, timeout_s=15, what=None):
+    el = _wait_visible(page.get_by_role("button", name=rx(*names)), timeout_s, what or f"nút '{names[0]}'")
+    for _ in range(int(timeout_s * 2)):   # chờ hết bị vô hiệu
+        if el.is_enabled() and el.get_attribute("aria-disabled") != "true":
+            break
+        page.wait_for_timeout(500)
+    el.click()
+    page.wait_for_timeout(1200)
+
+
+def _find_product_row(page, product):
+    """Dòng sản phẩm khớp mã (Product ID) hoặc một đoạn tên sản phẩm."""
+    pat = re.compile(re.escape(product), re.I)
+    rows = page.locator('tr, [role="row"]').filter(has_text=pat)
+    el = _visible(rows)
+    if el:
+        return el
+    # bảng không dùng <tr>: lấy khối chứa cả chữ khớp lẫn nút chọn (radio/checkbox)
+    return _visible(page.locator("div").filter(has_text=pat).filter(
+        has=page.locator('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]')).last)
+
+
+def _add_product(page, product):
+    """Mục 'Thêm liên kết' (Add link) -> Sản phẩm -> chọn đúng sản phẩm trong Showcase -> Tiếp -> Thêm.
+    Lỗi thì dừng TRƯỚC khi đăng (bấm Thử lại không bị đăng trùng)."""
+    head = _wait_visible(page.get_by_text(rx("Add link", "Thêm liên kết")), 20,
+                         "mục 'Add link' — tài khoản này có quyền gắn giỏ hàng (TikTok Shop) chưa?")
+    head.scroll_into_view_if_needed()
+    page.wait_for_timeout(800)
+
+    # Chọn loại liên kết 'Sản phẩm' nếu có ô chọn loại (thường đã chọn sẵn)
+    sec = head.locator("xpath=ancestor::div[.//button][1]")
+    combo = _visible(sec.locator('[role="combobox"], select, .Select__trigger'))
+    if combo and not re.search(r"product|sản phẩm", combo.inner_text() or "", re.I):
+        try:
+            combo.click()
+            page.wait_for_timeout(600)
+            _visible(page.get_by_role("option", name=re.compile(r"product|sản phẩm", re.I))).click()
+            page.wait_for_timeout(600)
+        except Exception:
+            pass
+    add = _visible(sec.get_by_role("button", name=re.compile(r"^\s*\+?\s*(Add|Thêm)\s*$", re.I)))
+    if not add:
+        add = _visible(sec.locator("button"))
+    if not add:
+        raise UploadError("Gắn giỏ hàng: không thấy nút 'Add' ở mục Add link")
+    add.click()
+    page.wait_for_timeout(2000)
+
+    # Có bản hỏi loại liên kết trước khi hiện danh sách sản phẩm
+    search_loc = page.locator('input[placeholder*="Search product" i], input[placeholder*="Tìm kiếm sản phẩm" i], '
+                              'input[placeholder*="Tìm sản phẩm" i]')
+    # Hộp 'Thêm liên kết': ô 'Loại liên kết' (thường đã chọn sẵn 'Sản phẩm') + nút 'Tiếp'.
+    # Bấm vào ô chọn sẽ xổ danh sách che mất nút 'Tiếp' -> bấm lại mục 'Sản phẩm' trong danh sách để đóng rồi mới bấm 'Tiếp'.
+    next_btn = page.get_by_role("button", name=rx("Next", "Tiếp", "Tiếp theo"))
+    for _ in range(4):
+        if _visible(search_loc):
+            break
+        nb = _visible(next_btn)
+        if nb:
+            try:
+                nb.click(timeout=3000)
+                page.wait_for_timeout(1500)
+                continue
+            except Exception:
+                pass   # đang bị danh sách xổ xuống che
+        opt = _visible(page.get_by_text(rx("Products", "Product", "Sản phẩm")))
+        if not opt:
+            break
+        opt.click()
+        page.wait_for_timeout(800)
+    search = _wait_visible(search_loc, 20, "bảng 'Add product links'")
+    page.wait_for_timeout(1500)
+
+    row = None
+    try:   # tìm bằng ô tìm kiếm trước
+        search.fill(product)
+        search.press("Enter")
+        for _ in range(16):
+            page.wait_for_timeout(500)
+            row = _find_product_row(page, product)
+            if row:
+                break
+    except Exception:
+        row = None
+    if not row:   # ô tìm kiếm không nhận mã -> xoá tìm kiếm, lật từng trang
+        search.fill("")
+        search.press("Enter")
+        page.wait_for_timeout(2500)
+        for _ in range(30):
+            row = _find_product_row(page, product)
+            if row:
+                break
+            nxt = _visible(page.locator('[class*="pagination" i] button, [class*="Pagination"] button, '
+                                        'li[class*="next" i], button[aria-label*="next" i]'))
+            if not nxt or nxt.is_disabled() or nxt.get_attribute("aria-disabled") == "true":
+                break
+            nxt.click()
+            page.wait_for_timeout(1500)
+    if not row:
+        raise UploadError(f"Gắn giỏ hàng: không tìm thấy sản phẩm '{product}' trong Showcase")
+
+    pick = _visible(row.locator('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]'))
+    if pick:
+        pick.click(force=True)
+    else:
+        row.click()
+    page.wait_for_timeout(800)
+
+    _click_btn(page, "Next", "Tiếp", "Tiếp theo", what="nút 'Next'")
+    # Bước sửa tên hiển thị sản phẩm -> 'Add'
+    _click_btn(page, "Add", "Thêm", "Confirm", "Xác nhận", "Done", "Xong", what="nút 'Add' xác nhận sản phẩm")
+    for _ in range(20):
+        if not _visible(search_loc) and not _visible(page.get_by_role("button", name=rx("Next", "Tiếp", "Tiếp theo"))):
+            break
+        page.wait_for_timeout(500)
+    else:
+        raise UploadError("Gắn giỏ hàng: bảng chọn sản phẩm chưa đóng — chưa gắn được")
+    page.wait_for_timeout(1000)

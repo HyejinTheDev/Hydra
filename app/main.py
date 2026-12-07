@@ -7,16 +7,24 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import db, douyin, gemini, worker
-from .browser import profile_key, remove_clones
+from . import branding, db, douyin, gemini, media, worker
+from .platforms.base import UploadError
+from .browser import profile_key, profile_lock, remove_clones
 from .config import PLATFORMS, PROFILES_DIR, SHOTS_DIR, VIDEO_EXTS, VIDEOS_DIR
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+from logging.handlers import RotatingFileHandler   # noqa: E402
+from .config import DATA_DIR   # noqa: E402
 
+# ghi log ra cả cửa sổ đen lẫn file data/app.log (5 MB x 3 file) để xem lại khi có lỗi
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=[
+    logging.StreamHandler(),
+    RotatingFileHandler(DATA_DIR / "app.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8")])
+
+log = logging.getLogger("app.main")
 app = FastAPI(title="Đăng video đa nền tảng")
 STATIC = Path(__file__).parent / "static"
 
@@ -80,6 +88,7 @@ def list_accounts():
     )
     for a in accs:
         a["profile_key"] = profile_key(a)
+        a["email"] = gemini.key_email(a["profile_key"])   # để nhận ra kênh nào cũng là tài khoản Gemini (cùng Gmail)
     return accs
 
 
@@ -133,11 +142,160 @@ def set_account_group(aid: int, body: AccountGroupIn):
     return {"ok": True}
 
 
+class GroupRenameIn(BaseModel):
+    old: str
+    new: str
+
+
+def _rename_chan_settings(old_names: set, new: str):
+    """Các cài đặt lưu theo tên kênh (= tên nhóm Chrome) -> chuyển sang tên mới."""
+    def move_dict(d):
+        for o in old_names:
+            if o in d and o != new:
+                d.setdefault(new, d.pop(o))
+        return d
+
+    def move_list(lst):
+        return sorted({new if x in old_names else x for x in lst})
+
+    texts = move_dict(db.channel_comments())
+    db.set_setting("channel_comments", json.dumps(texts, ensure_ascii=False))
+    db.set_setting("channel_comment_off", json.dumps(move_list(db.channel_comment_off()), ensure_ascii=False))
+    shop = db.tiktok_shop()
+    shop["sets"] = move_dict(shop["sets"])
+    shop["outro_off"] = move_list(shop["outro_off"])
+    shop["product_off"] = move_list(shop["product_off"])
+    db.set_setting("tiktok_shop", json.dumps(shop, ensure_ascii=False))
+
+
+@app.put("/api/groups/rename")
+def rename_group(body: GroupRenameIn):
+    """Đổi tên kênh (nhóm Chrome): chuyển luôn thư mục profile (giữ đăng nhập) và các cài đặt theo kênh."""
+    return do_rename_group(body.old, body.new)
+
+
+def do_rename_group(old: str, new: str) -> dict:
+    new = new.strip()
+    if not new:
+        raise HTTPException(400, "Tên kênh không được để trống")
+    old_key = profile_key({"id": 0, "browser_group": old})
+    new_key = profile_key({"id": 0, "browser_group": new})
+    accs = [a for a in db.rows("SELECT * FROM accounts WHERE browser_group<>''") if profile_key(a) == old_key]
+    if not accs:
+        raise HTTPException(404, f"Không tìm thấy kênh '{old}'")
+    old_names = {a["browser_group"] for a in accs}
+    if old_names == {new}:
+        return {"ok": True}
+    ids = [a["id"] for a in accs]
+    if db.row(f"SELECT 1 FROM jobs WHERE status='running' AND account_id IN ({','.join('?' * len(ids))})", ids):
+        raise HTTPException(409, "Kênh đang đăng video, hãy chờ đăng xong rồi đổi tên")
+    if new_key != old_key:
+        if any(profile_key(a) == new_key for a in db.rows("SELECT * FROM accounts WHERE browser_group<>''")):
+            raise HTTPException(409, f"Đã có kênh tên '{new}' (hoặc tên gần giống). Hãy chọn tên khác.")
+        if (PROFILES_DIR / new_key).exists():
+            raise HTTPException(409, f"Thư mục profile '{new_key}' đã tồn tại (dữ liệu cũ). Hãy chọn tên khác.")
+        # Giữ khoá của profile gốc + các bản sao: không ai mở / đăng trong lúc chuyển thư mục
+        keys = [old_key] + [d.name for d in PROFILES_DIR.glob(f"{old_key}__*")]
+        locks = []
+        try:
+            for k in keys:
+                lk = profile_lock(k)
+                if not lk.acquire(blocking=False):
+                    raise HTTPException(409, "Chrome của kênh này đang mở hoặc đang đăng video. Hãy đóng cửa sổ Chrome rồi thử lại.")
+                locks.append(lk)
+            moved = []
+            try:
+                for k in keys:
+                    src = PROFILES_DIR / k
+                    if src.exists():
+                        dst = PROFILES_DIR / (new_key + k[len(old_key):])
+                        src.rename(dst)
+                        moved.append((dst, src))
+            except OSError:
+                for dst, src in reversed(moved):   # trả lại như cũ
+                    try:
+                        dst.rename(src)
+                    except OSError:
+                        log.exception("Không trả lại được thư mục %s", dst)
+                raise HTTPException(409, "Không chuyển được thư mục Chrome của kênh (Chrome đang mở?). "
+                                         "Hãy đóng mọi cửa sổ Chrome của kênh này rồi thử lại.")
+        finally:
+            for lk in locks:
+                lk.release()
+    db.execute(f"UPDATE accounts SET browser_group=? WHERE id IN ({','.join('?' * len(ids))})", [new, *ids])
+    _rename_chan_settings(old_names, new)
+    branding.group_renamed(old_names, new)
+    log.info("Đổi tên kênh %s -> %s (profile %s -> %s)", sorted(old_names), new, old_key, new_key)
+    return {"ok": True}
+
+
+AVATAR_DIR = DATA_DIR / "avatars"
+IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+@app.post("/api/groups/brand")
+def brand_group(group: str = Form(...), name: str = Form(""), platforms: str = Form(""),
+                fb_password: str = Form(""), rename_tool: str = Form(""), avatar: UploadFile | None = File(None)):
+    """Đổi tên + ảnh đại diện của kênh TRÊN NỀN TẢNG (TikTok / Trang Facebook / YouTube), chạy nền."""
+    name = name.strip()
+    path = ""
+    if avatar is not None and avatar.filename:
+        ext = Path(avatar.filename).suffix.lower()
+        if ext not in IMG_EXTS:
+            raise HTTPException(400, "Ảnh đại diện phải là file .png / .jpg / .webp")
+        AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+        dest = AVATAR_DIR / f"{profile_key({'id': 0, 'browser_group': group})}_{datetime.now():%Y%m%d_%H%M%S}{ext}"
+        with dest.open("wb") as w:
+            shutil.copyfileobj(avatar.file, w)
+        path = str(dest)
+    if not name and not path:
+        raise HTTPException(400, "Hãy nhập tên mới hoặc chọn ảnh đại diện")
+    try:
+        return branding.start(group, name, path, [p.strip() for p in platforms.split(",") if p.strip()], fb_password,
+                              rename=do_rename_group if rename_tool == "1" else None)
+    except UploadError as e:
+        raise HTTPException(409, str(e))
+
+
+class GroupIn(BaseModel):
+    group: str
+
+
+@app.post("/api/groups/sync-names")
+def sync_group_names(body: GroupIn):
+    """Mở Chrome của kênh, đọc TÊN THẬT trên TikTok / Trang Facebook / YouTube rồi ghi vào tool (chạy nền)."""
+    try:
+        return branding.start(body.group, "", "", [], sync=True)
+    except UploadError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/groups/brand")
+def brand_status():
+    return branding.status()
+
+
 @app.put("/api/accounts/{aid}/target")
 def set_account_target(aid: int, body: AccountTargetIn):
     if not db.row("SELECT 1 FROM accounts WHERE id=?", (aid,)):
         raise HTTPException(404, "Không tìm thấy tài khoản")
     db.execute("UPDATE accounts SET target_name=? WHERE id=?", (body.target_name.strip(), aid))
+    return {"ok": True}
+
+
+class AccountNameIn(BaseModel):
+    name: str
+
+
+@app.put("/api/accounts/{aid}/name")
+def rename_account(aid: int, body: AccountNameIn):
+    """Đổi tên gợi nhớ (chỉ để hiển thị) — không đổi nhóm Chrome nên không phải đăng nhập lại."""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Tên không được để trống")
+    if not db.row("SELECT 1 FROM accounts WHERE id=?", (aid,)):
+        raise HTTPException(404, "Không tìm thấy tài khoản")
+    db.execute("UPDATE accounts SET name=? WHERE id=?", (name, aid))
     return {"ok": True}
 
 
@@ -605,6 +763,47 @@ def put_settings(s: SettingsIn):
     return {"ok": True}
 
 
+# ---------------- TikTok: giỏ hàng + video nối cuối ----------------
+class TiktokShopIn(BaseModel):
+    outro_enabled: bool = False
+    outro_folder: str = ""
+    outro_off: list[str] = []     # kênh tắt nối video mẫu
+    product_enabled: bool = True  # gắn giỏ hàng (sản phẩm) khi đăng TikTok
+    product_off: list[str] = []   # kênh tắt gắn giỏ hàng TikTok
+    sets: dict[str, list[dict]] = {}
+
+
+@app.get("/api/tiktok_shop")
+def get_tiktok_shop():
+    d = db.tiktok_shop()
+    d["outro_files"] = [f.name for f in media.list_outros(d["outro_folder"])]
+    chans = {}
+    for a in db.rows("SELECT id, platform, browser_group FROM accounts ORDER BY browser_group, platform"):
+        if a["platform"] in worker.SHOP_PLATFORMS:
+            k = db.chan_key(a)
+            chans.setdefault(k, []).append(a["platform"])
+    d["channels"] = [{"key": k, "platforms": v} for k, v in chans.items()]
+    return d
+
+
+@app.put("/api/tiktok_shop")
+def put_tiktok_shop(body: TiktokShopIn):
+    folder = body.outro_folder.strip().strip('"') or db.DEFAULT_OUTRO_FOLDER
+    if body.outro_enabled and not media.list_outros(folder):
+        raise HTTPException(400, f"Thư mục không có video nào: {folder}")
+    sets = db.clean_sets(body.sets)
+    for k, rows in sets.items():
+        for i, r in enumerate(rows, 1):
+            if r["video"] and not media.resolve_outro(folder, r["video"]).is_file():
+                raise HTTPException(400, f"Kênh {k}, bộ {i}: không thấy video mẫu {r['video']}")
+    db.set_setting("tiktok_shop", json.dumps(
+        {"outro_enabled": body.outro_enabled, "outro_folder": folder,
+         "outro_off": sorted({k.strip() for k in body.outro_off if k.strip()}),
+         "product_enabled": body.product_enabled,
+         "product_off": sorted({k.strip() for k in body.product_off if k.strip()}), "sets": sets}, ensure_ascii=False))
+    return get_tiktok_shop()
+
+
 # ---------------- Nội dung cố định (hashtag, chế độ YouTube) ----------------
 PREF_KEYS = {"hashtags", "yt_visibility", "auto_ocr", "first_comment", "platform_schedule"}
 
@@ -695,6 +894,7 @@ def gem_accounts():
                 tabs[r["tab_idx"]] = {"name": Path(r["video_path"]).name, "status": r["status"], "at": r["finished_at"]}
     for a in accs:
         a["tabs"] = gemini.tabs_of(a)
+        a["email"] = gemini.profile_email(a["id"])
         a["counts"] = cnt.get(a["id"], {})
         a["running"] = running.get(a["id"], {})
         logins = {k for k, t in gemini._login_threads.items() if t.is_alive()}
@@ -717,6 +917,8 @@ def gem_add_account(body: GemAccIn):
 
 @app.put("/api/gem/accounts/{aid}")
 def gem_edit_account(aid: int, body: GemAccIn):
+    if not body.name.strip():
+        raise HTTPException(400, "Tên không được để trống")
     db.execute("UPDATE gem_accounts SET name=?, tabs=? WHERE id=?", (body.name.strip(), json.dumps(_gem_tabs(body.tabs)), aid))
     return {"ok": True}
 
